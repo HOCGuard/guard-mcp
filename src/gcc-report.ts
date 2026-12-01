@@ -1,5 +1,5 @@
 // Hguard-2582: com login que tem gcc:audit:*, a varredura passa pelo gcc e
-// entra em Sites. O resultado vem do relatório do Guard (GET
+// entra em Scan. O resultado vem do relatório do Guard (GET
 // /api/v1/gcc/audits/:id/relatorio), a mesma conta que a tela mostra: aqui só
 // é reduzido ao que o agente precisa para agir.
 import type { Verdict } from './findings.ts';

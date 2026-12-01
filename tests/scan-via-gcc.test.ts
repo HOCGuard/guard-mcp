@@ -1,5 +1,5 @@
 // Hguard-2582: com login que tem gcc:audit:*, a varredura passa pelo gcc,
-// entra em Sites e o resultado vem do relatório do Guard. Sem esses scopes,
+// entra em Scan e o resultado vem do relatório do Guard. Sem esses scopes,
 // ou com servidor anterior, segue o caminho de antes.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -132,7 +132,7 @@ function texto(r: unknown) {
   return (r as { content: { text: string }[] }).content[0]!.text;
 }
 
-test('login com gcc:audit:* varre pelo gcc só com url e framework, e devolve o link de Sites', async () => {
+test('login com gcc:audit:* varre pelo gcc só com url e framework, e devolve o link de Scan', async () => {
   const c = await client(COM_GCC);
   const r = json(await c.callTool({ name: 'guard_scan_site', arguments: { url: 'https://exemplo.com.br' } }));
   assert.equal(r.scan_id, 'gcc:a1');
