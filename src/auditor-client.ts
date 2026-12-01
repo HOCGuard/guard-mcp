@@ -9,7 +9,7 @@ import { GCC_SCAN_PREFIX, failureCodeOf, reportLink, type GccRelatorio } from '.
 export interface StartedScan {
   job_id: string;
   estimated_duration_seconds?: number;
-  /** Hguard-2582: análise pelo gcc, que entra em Sites; link do relatório no Guard. */
+  /** Hguard-2582: análise pelo gcc, que entra em Scan; link do relatório no Guard. */
   link?: string;
 }
 
@@ -132,7 +132,7 @@ export class AuditorClient {
         // Resposta sem id: a análise pode ter sido pedida. Cair no caminho de
         // antes seria pedir duas vezes (e gastar duas cotas).
         if (!r.audit_report_id || !ID_ANALISE.test(r.audit_report_id)) {
-          throw new AuditorError('O Guard aceitou o pedido mas não devolveu o número da análise. Confira em Sites no Guard antes de varrer de novo.');
+          throw new AuditorError('O Guard aceitou o pedido mas não devolveu o número da análise. Confira em Scan no Guard antes de varrer de novo.');
         }
         return {
           job_id: `${GCC_SCAN_PREFIX}${r.audit_report_id}`,
@@ -209,7 +209,7 @@ function errorFrom(status: number, body: string, hadBearer: boolean): AuditorErr
   // Hguard-2582: erros do gcc na varredura pelo Guard.
   const gcc = parsed?.type?.startsWith('urn:hoc:error:gcc:') ? parsed.type.slice('urn:hoc:error:gcc:'.length) : undefined;
   if (gcc === 'ownership-not-verified') {
-    return new AuditorError('O Guard só analisa domínio verificado desta empresa. Peça para a pessoa verificar a posse do domínio no Guard (em Sites) e varra de novo.', status, gcc);
+    return new AuditorError('O Guard só analisa domínio verificado desta empresa. Peça para a pessoa verificar a posse do domínio no Guard (em Scan) e varra de novo.', status, gcc);
   }
   if (gcc === 'audit-rate-limit-exceeded') {
     return new AuditorError('A empresa chegou ao limite diário de análises de site. Tente amanhã ou peça a análise na tela do Guard.', status, gcc);

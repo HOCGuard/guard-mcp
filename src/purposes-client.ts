@@ -12,7 +12,7 @@ import { SCOPE_PAIRS, hasScope, parseScopes } from './scopes.ts';
 export const PURPOSES_READ_SCOPE = 'read:gcc.purposes:tenant';
 export const PURPOSES_WRITE_SCOPE = 'write:gcc.purposes:tenant';
 // Documentos jurídicos (políticas e termos) entram no padrão: rascunho (Hguard-2015).
-/** Varredura em Sites, com o relatório do Guard (Hguard-2582). */
+/** Varredura em Scan, com o relatório do Guard (Hguard-2582). */
 export const AUDIT_SCOPES = ['read:gcc.audit:tenant', 'write:gcc.audit:tenant'] as const;
 export const PURPOSES_LOGIN_SCOPE = `scan generate ${PURPOSES_READ_SCOPE} ${PURPOSES_WRITE_SCOPE} read:gcc.policy:tenant write:gcc.policy:tenant ${AUDIT_SCOPES.join(' ')}`;
 /** Servidor antigo recusa o nome canônico com invalid_scope: pedido de antes, com os nomes antigos. */

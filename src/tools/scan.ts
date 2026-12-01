@@ -87,7 +87,7 @@ export function registerScanTools(server: McpServer, client: AuditorClient): voi
           estimated_seconds: started.estimated_duration_seconds ?? 120,
           ...(started.link ? { link: started.link } : {}),
           next: started.link
-            ? 'Chame guard_get_scan_status com este scan_id. Quando status for completed, chame guard_get_scan_results. A análise também aparece em Sites, no link.'
+            ? 'Chame guard_get_scan_status com este scan_id. Quando status for completed, chame guard_get_scan_results. A análise também aparece em Scan, no link.'
             : 'Chame guard_get_scan_status com este scan_id. Quando status for completed, chame guard_get_scan_results.',
         });
       } catch (error) {
