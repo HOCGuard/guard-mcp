@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isIP } from 'node:net';
 import { createServer as createNodeServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createMcpHandler, validateHostHeader, validateOriginHeader, type McpHttpHandler } from '@modelcontextprotocol/server';
 import { loadConfig, type Config, DEFAULT_AUTH_URL } from './config.ts';
@@ -14,6 +15,16 @@ const MAX_TOKEN_LENGTH = 8192;
 // b64token da RFC 6750: recusa cedo o que nem tem forma de token.
 const BEARER = /^Bearer ([A-Za-z0-9\-._~+/]+=*)$/i;
 const RATE_WINDOW_MS = 60_000;
+// Tetos rígidos dos mapas em memória: passou, sai o mais antigo.
+const RATE_MAX_KEYS = 20_000;
+const ACCEPTED_MAX = 10_000;
+const ACCEPTED_TTL_MS = 60 * 60_000;
+
+/**
+ * De onde vem o IP do cliente. `cloudflare`: CF-Connecting-IP (o Caddy repassa);
+ * `xff`: último salto do X-Forwarded-For; `off`: IP do socket.
+ */
+export type TrustProxy = 'cloudflare' | 'xff' | 'off';
 
 export interface HttpConfig {
   port: number;
@@ -27,12 +38,19 @@ export interface HttpConfig {
   allowedOrigins: string[];
   maxBodyBytes: number;
   rateLimitPerMinute: number;
-  trustProxy: boolean;
+  trustProxy: TrustProxy;
   core: Config;
 }
 
 function isLocal(hostname: string): boolean {
   return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
+}
+
+function trustProxyOf(raw: string | undefined): TrustProxy {
+  if (raw === undefined || raw === '' || raw === '0' || raw === 'false') return 'off';
+  if (raw === 'cloudflare') return 'cloudflare';
+  if (raw === '1' || raw === 'true') return 'xff';
+  throw new Error('GUARD_MCP_TRUST_PROXY aceita cloudflare, true ou nada.');
 }
 
 function positiveInt(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
@@ -72,7 +90,7 @@ export function loadHttpConfig(env: NodeJS.ProcessEnv = process.env): HttpConfig
     allowedOrigins: (env['GUARD_MCP_ALLOWED_ORIGINS'] ?? '').split(',').map((s) => s.trim()).filter(Boolean),
     maxBodyBytes: positiveInt(env, 'GUARD_MCP_MAX_BODY_BYTES', 1_048_576),
     rateLimitPerMinute: positiveInt(env, 'GUARD_MCP_RATE_LIMIT', 120),
-    trustProxy: env['GUARD_MCP_TRUST_PROXY'] === '1' || env['GUARD_MCP_TRUST_PROXY'] === 'true',
+    trustProxy: trustProxyOf(env['GUARD_MCP_TRUST_PROXY']),
     core: { ...core, authUrl: issuer },
   };
 }
@@ -87,21 +105,56 @@ export function protectedResourceMetadata(cfg: HttpConfig) {
   };
 }
 
+/**
+ * Mapa com prazo e teto. Todo item do mesmo mapa vive o mesmo tempo, então a
+ * ordem de inserção é a ordem de vencimento: limpar e descartar é só olhar o
+ * começo, nunca varrer o mapa inteiro.
+ */
+export class ExpiringMap<V> {
+  readonly #max: number;
+  readonly #items = new Map<string, { value: V; until: number }>();
+  constructor(max: number) {
+    this.#max = max;
+  }
+  get size(): number {
+    return this.#items.size;
+  }
+  get(key: string, now = Date.now()): V | undefined {
+    this.#prune(now);
+    return this.#items.get(key)?.value;
+  }
+  set(key: string, value: V, until: number): void {
+    this.#items.delete(key);
+    this.#items.set(key, { value, until });
+    while (this.#items.size > this.#max) {
+      const oldest = this.#items.keys().next().value as string;
+      this.#items.delete(oldest);
+    }
+  }
+  delete(key: string): void {
+    this.#items.delete(key);
+  }
+  #prune(now: number): void {
+    for (const [k, item] of this.#items) {
+      if (item.until > now) return;
+      this.#items.delete(k);
+    }
+  }
+}
+
 /** Janela fixa em memória. A chave do token é um hash: o token cru não fica guardado. */
-class RateLimiter {
+export class RateLimiter {
   readonly #limit: number;
-  readonly #hits = new Map<string, { count: number; resetAt: number }>();
-  constructor(limit: number) {
+  readonly #hits: ExpiringMap<{ count: number; resetAt: number }>;
+  constructor(limit: number, maxKeys = RATE_MAX_KEYS) {
     this.#limit = limit;
+    this.#hits = new ExpiringMap(maxKeys);
   }
   /** Segundos até liberar, ou 0 se pode seguir. */
   take(key: string, now = Date.now()): number {
-    if (this.#hits.size > 10_000) {
-      for (const [k, v] of this.#hits) if (v.resetAt <= now) this.#hits.delete(k);
-    }
-    const cur = this.#hits.get(key);
-    if (!cur || cur.resetAt <= now) {
-      this.#hits.set(key, { count: 1, resetAt: now + RATE_WINDOW_MS });
+    const cur = this.#hits.get(key, now);
+    if (!cur) {
+      this.#hits.set(key, { count: 1, resetAt: now + RATE_WINDOW_MS }, now + RATE_WINDOW_MS);
       return 0;
     }
     cur.count += 1;
@@ -128,14 +181,52 @@ async function sendResponse(res: ServerResponse, response: Response): Promise<vo
   res.end();
 }
 
-function clientIp(req: IncomingMessage, trustProxy: boolean): string {
-  if (trustProxy) {
+/**
+ * IP do cliente para o limite de taxa. `undefined`: recusar o pedido.
+ * Com `cloudflare`, pedido sem CF-Connecting-IP válido não passou pela
+ * Cloudflare (ou o proxy está mal configurado): recusa em vez de cair no IP do
+ * socket, que seria o do Caddy e juntaria todo mundo num balde só.
+ */
+export function clientIp(req: Pick<IncomingMessage, 'headers' | 'socket'>, trustProxy: TrustProxy): string | undefined {
+  if (trustProxy === 'cloudflare') {
+    const cf = req.headers['cf-connecting-ip'];
+    const ip = typeof cf === 'string' ? cf.trim() : undefined;
+    return ip && isIP(ip) ? ip : undefined;
+  }
+  if (trustProxy === 'xff') {
     // Atrás do proxy (Caddy), o último salto é o que o proxy viu.
     const xff = String(req.headers['x-forwarded-for'] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
     const last = xff.at(-1);
-    if (last) return last;
+    if (last && isIP(last)) return last;
   }
   return req.socket.remoteAddress ?? 'desconhecido';
+}
+
+function b64urlJson(part: string): Record<string, unknown> | undefined {
+  try {
+    const v: unknown = JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const semBarra = (s: string) => s.replace(/\/+$/, '');
+
+/**
+ * Lê `aud` e `iss` do JWT SEM verificar a assinatura (quem verifica é o core).
+ * Serve só para recusar mais cedo um token feito para outro recurso (ex.: o do
+ * pacote local, com aud = guard-mcp) ou de outro emissor. Nunca dá acesso.
+ */
+export function tokenFitsResource(token: string, resource: string, issuer: string): boolean {
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  const claims = b64urlJson(parts[1]!);
+  if (!claims) return false;
+  if (typeof claims['iss'] !== 'string' || semBarra(claims['iss']) !== semBarra(issuer)) return false;
+  const aud = claims['aud'];
+  const auds = typeof aud === 'string' ? [aud] : Array.isArray(aud) ? aud : [];
+  return auds.some((a) => typeof a === 'string' && semBarra(a) === semBarra(resource));
 }
 
 function readBody(req: IncomingMessage, max: number): Promise<Buffer | 'grande'> {
@@ -192,6 +283,9 @@ export function createHttpApp(cfg: HttpConfig, opts: HttpAppOptions = {}): HttpA
     { responseMode: 'auto', maxRequestBodySize: cfg.maxBodyBytes, onerror: onError },
   );
   const limiter = new RateLimiter(cfg.rateLimitPerMinute);
+  // Hashes de token que o core já aceitou. Só eles têm cota própria: token
+  // inventado não cria cota nova nem gasta a de ninguém (fica no limite por IP).
+  const accepted = new ExpiringMap<true>(ACCEPTED_MAX);
   const prmPaths = new Set([PRM_PATH, `${PRM_PATH}${cfg.mcpPath === '/' ? '' : cfg.mcpPath}`]);
 
   function challenge(res: ServerResponse, status: 401 | 403, error: Challenge['error'] | undefined, scopes: readonly string[]): void {
@@ -214,6 +308,10 @@ export function createHttpApp(cfg: HttpConfig, opts: HttpAppOptions = {}): HttpA
       return;
     }
     const ip = clientIp(req, cfg.trustProxy);
+    if (ip === undefined) {
+      sendJson(res, 403, { error: 'forbidden', error_description: 'Pedido fora do caminho esperado.' });
+      return;
+    }
     const waitIp = limiter.take(`ip:${ip}`);
     if (waitIp) {
       sendJson(res, 429, { error: 'rate_limited' }, { 'retry-after': String(waitIp) });
@@ -227,14 +325,17 @@ export function createHttpApp(cfg: HttpConfig, opts: HttpAppOptions = {}): HttpA
     }
     const match = auth.length <= MAX_TOKEN_LENGTH + 7 ? BEARER.exec(auth) : null;
     const token = match?.[1];
-    if (!token) {
+    if (!token || !tokenFitsResource(token, cfg.resource, cfg.issuer)) {
       challenge(res, 401, 'invalid_token', []);
       return;
     }
-    const waitTok = limiter.take(`tok:${createHash('sha256').update(token).digest('hex').slice(0, 32)}`);
-    if (waitTok) {
-      sendJson(res, 429, { error: 'rate_limited' }, { 'retry-after': String(waitTok) });
-      return;
+    const tokenKey = createHash('sha256').update(token).digest('hex').slice(0, 32);
+    if (accepted.get(tokenKey)) {
+      const waitTok = limiter.take(`tok:${tokenKey}`);
+      if (waitTok) {
+        sendJson(res, 429, { error: 'rate_limited' }, { 'retry-after': String(waitTok) });
+        return;
+      }
     }
 
     let body: Buffer | undefined;
@@ -274,6 +375,8 @@ export function createHttpApp(cfg: HttpConfig, opts: HttpAppOptions = {}): HttpA
     }
     // Chamada de ferramenta: espera o fim para saber se o core recusou o token.
     const text = await response.text();
+    if (scope.challenge?.error === 'invalid_token') accepted.delete(tokenKey);
+    else if (scope.accepted) accepted.set(tokenKey, true, Date.now() + ACCEPTED_TTL_MS);
     if (scope.challenge) {
       const scopes = REMOTE_TOOL_SCOPES[tool] ?? [];
       challenge(res, scope.challenge.error === 'insufficient_scope' ? 403 : 401, scope.challenge.error, scopes);

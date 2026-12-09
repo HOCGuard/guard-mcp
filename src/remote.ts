@@ -49,6 +49,8 @@ export type Challenge = { error: 'invalid_token' } | { error: 'insufficient_scop
 /** Estado de UMA requisição HTTP. Vive em authInfo.extra, nunca em variável de módulo. */
 export interface RemoteRequestScope {
   challenge?: Challenge | undefined;
+  /** O core aceitou o Bearer ao menos uma vez nesta requisição (resposta 2xx). */
+  accepted?: boolean;
 }
 
 export class CoreOnlyError extends Error {
@@ -89,6 +91,7 @@ export function coreOnlyFetch(coreOrigin: string, scope: RemoteRequestScope, bas
       scope.challenge = { error: 'insufficient_scope' };
     } else if (response.ok) {
       scope.challenge = undefined;
+      scope.accepted = true;
     }
     return response;
   };
@@ -115,8 +118,11 @@ export function createRemoteServer(base: Config, authInfo: AuthInfo | undefined,
   const coreOrigin = new URL(base.authUrl ?? DEFAULT_AUTH_URL).origin;
   const config: Config = {
     ...base,
-    // Token de serviço interno nunca acompanha pedido de fora.
+    // Token de serviço interno nunca acompanha pedido de fora, e nada usa a
+    // empresa configurada no processo: a empresa é a do token, decidida no core.
     serviceToken: undefined,
+    tenant: '',
+    remote: true,
     scanViaCore: true,
     telemetry: false,
     fetchImpl: coreOnlyFetch(coreOrigin, scope, opts.baseFetch),
