@@ -41,7 +41,21 @@ export interface Config {
    * interno, sem login) nunca muda: continua direto em GUARD_API_URL.
    */
   scanViaCore?: boolean;
+  /**
+   * fetch usado nas chamadas HTTP aos serviços do Guard. Padrão: o fetch
+   * global. O modo HTTP (remoto) passa um fetch por requisição que só fala
+   * com o core e anota a recusa do Bearer.
+   */
+  fetchImpl?: typeof fetch;
+  /**
+   * Modo HTTP (MCP remoto): sem login local nem configuração de empresa do
+   * processo. As mensagens pedem para reconectar no assistente, não guard_login.
+   */
+  remote?: boolean;
 }
+
+/** Como pedir login de novo no modo remoto: quem conecta é o assistente. */
+export const RECONECTE = 'Reconecte o Guard no seu assistente.';
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {

@@ -224,6 +224,67 @@ contagem de achados, a nota e o nome do agente, mais um id de instalação aleat
 caminho de arquivo, URL varrida, nome de projeto ou dado pessoal. Falha no envio nunca afeta a
 ferramenta. O contrato está em `src/telemetry.ts` e é recusado no servidor se vier com campo a mais.
 
+## Modo HTTP (MCP remoto)
+
+Para assistentes que só falam com servidor remoto (Claude na web, ChatGPT), o mesmo pacote roda em
+HTTP: `guard-mcp serve-http` ou `GUARD_MCP_TRANSPORT=http`. Sem isso, nada muda: o padrão é stdio.
+
+- Transporte Streamable HTTP sem sessão, na especificação 2026-07-28 (com `server/discover`).
+  Cliente da especificação 2025 é atendido no modo sem estado, uma instância por requisição.
+- Só as ferramentas que não leem arquivo local: varredura (`guard_scan_site`,
+  `guard_get_scan_status`, `guard_get_scan_results`), finalidades, documentos e `guard_explain`.
+  As de projeto local e as de login (`guard_login*`, `guard_logout`) ficam de fora.
+- O servidor não emite nem valida token. Exige `Authorization: Bearer`, repassa o token só ao core
+  do Guard (`GUARD_AUTH_URL`) e o core confere sessão, escopos e política a cada chamada. Sem token,
+  ou com token recusado pelo core, responde `401` com
+  `WWW-Authenticate: Bearer resource_metadata="..."`; recusa por escopo vira `403 insufficient_scope`.
+- Antes de repassar, lê `aud` e `iss` do token sem verificar a assinatura (quem verifica é o core),
+  só para recusar mais cedo: token sem `aud` igual a `GUARD_MCP_PUBLIC_URL` ou de outro emissor
+  recebe `401 invalid_token`. O token do pacote local (`guard_login`) não serve aqui.
+- Varredura só pelo caminho da empresa do token (domínio verificado). Nada usa `GUARD_TENANT`,
+  `GUARD_API_URL` nem `GUARD_SERVICE_TOKEN` do processo.
+- Publica `/.well-known/oauth-protected-resource` (RFC 9728), também com o caminho do recurso.
+- `/health` só diz que o processo responde.
+
+| Variável | Padrão | Para quê |
+|---|---|---|
+| `GUARD_MCP_PORT` | obrigatória | Porta HTTP |
+| `GUARD_MCP_PUBLIC_URL` | obrigatória | URL pública do MCP (https). É o `resource` do PRM e o `aud` do token; o `Host` precisa ser o mesmo |
+| `GUARD_AUTH_URL` | `https://app.hocguard.com` | Issuer do Guard (servidor de autorização) e API que recebe o token |
+| `GUARD_MCP_BIND` | `127.0.0.1` | Endereço de escuta (`0.0.0.0` no container) |
+| `GUARD_MCP_ALLOWED_ORIGINS` | vazia | Hostnames aceitos no `Origin`, separados por vírgula. Pedido sem `Origin` passa; com `Origin` fora da lista, `403` |
+| `GUARD_MCP_MAX_BODY_BYTES` | `1048576` | Tamanho máximo do corpo |
+| `GUARD_MCP_RATE_LIMIT` | `120` | Pedidos por minuto, por IP (antes da autenticação) e por token que o core já aceitou (memória do processo, com teto) |
+| `GUARD_MCP_TRUST_PROXY` | desligado | De onde vem o IP do limite. `cloudflare`: `CF-Connecting-IP`; pedido sem ele recebe `403`. `true`: último salto do `X-Forwarded-For`. Sem a variável: IP do socket |
+| `GUARD_REQUEST_TIMEOUT_MS` | `15000` | Tempo limite de cada chamada ao core |
+
+Exemplo (o domínio é só ilustração):
+
+```bash
+npm run build
+GUARD_MCP_PORT=8080 \
+GUARD_MCP_PUBLIC_URL=https://mcp.hocguard.com \
+GUARD_AUTH_URL=https://app.hocguard.com \
+GUARD_MCP_ALLOWED_ORIGINS=claude.ai,chatgpt.com \
+node dist/index.js serve-http
+```
+
+Com Docker (Node 20 slim, usuário sem root, só `dist` e as dependências de produção):
+
+```bash
+docker build -t guard-mcp-http .
+docker run -e GUARD_MCP_PORT=8080 -e GUARD_MCP_PUBLIC_URL=https://mcp.hocguard.com \
+  -e GUARD_MCP_TRUST_PROXY=cloudflare -p 127.0.0.1:8080:8080 guard-mcp-http
+```
+
+Atrás da Cloudflare e do Caddy, use `GUARD_MCP_TRUST_PROXY=cloudflare` e faça o Caddy repassar o
+cabeçalho que a Cloudflare põe (`reverse_proxy` já repassa os cabeçalhos de entrada; não remova
+`CF-Connecting-IP`). Sem a Cloudflare na frente, quem chega direto pode escrever esse cabeçalho, por
+isso a porta do serviço não fica exposta fora da rede do compose: só o Caddy fala com ela
+(sem `ports:` no serviço, ou publicada só em `127.0.0.1`), e o Caddy só aceita tráfego da Cloudflare.
+
+O token nunca aparece em log nem na resposta. TLS fica no proxy reverso na frente.
+
 ## Princípios
 
 | | |

@@ -1,0 +1,137 @@
+import { McpServer, type AuthInfo } from '@modelcontextprotocol/server';
+import { AuditorClient } from './auditor-client.ts';
+import type { TokenProvider } from './auth/session.ts';
+import { DEFAULT_AUTH_URL, type Config } from './config.ts';
+import { DOCUMENTS_READ_SCOPE, DOCUMENTS_WRITE_SCOPE } from './documents-client.ts';
+import { AUDIT_SCOPES, PURPOSES_READ_SCOPE, PURPOSES_WRITE_SCOPE } from './purposes-client.ts';
+import { SERVER_NAME, SERVER_VERSION } from './server.ts';
+import { registerExplainTool } from './tools/advanced.ts';
+import { registerDocumentTools } from './tools/documents.ts';
+import { registerPurposeTools } from './tools/purposes.ts';
+import { registerScanTools } from './tools/scan.ts';
+
+// Modo HTTP (MCP remoto, Hguard-3440). Só as ferramentas que não leem arquivo
+// local nem mexem no login guardado em disco. Cada requisição monta o próprio
+// McpServer com o Bearer dela: nada de token em estado do processo.
+
+const [AUDIT_READ, AUDIT_WRITE] = AUDIT_SCOPES;
+
+/** Escopo que cada ferramenta remota usa no core. Vazio: não chama o core. */
+export const REMOTE_TOOL_SCOPES: Readonly<Record<string, readonly string[]>> = {
+  guard_scan_site: [AUDIT_READ, AUDIT_WRITE],
+  guard_get_scan_status: [AUDIT_READ],
+  guard_get_scan_results: [AUDIT_READ],
+  guard_list_purposes: [PURPOSES_READ_SCOPE],
+  guard_get_purpose: [PURPOSES_READ_SCOPE],
+  guard_create_purpose: [PURPOSES_READ_SCOPE, PURPOSES_WRITE_SCOPE],
+  guard_update_purpose: [PURPOSES_READ_SCOPE, PURPOSES_WRITE_SCOPE],
+  guard_cancel_purpose_draft: [PURPOSES_READ_SCOPE, PURPOSES_WRITE_SCOPE],
+  guard_list_documents: [DOCUMENTS_READ_SCOPE],
+  guard_get_document: [DOCUMENTS_READ_SCOPE],
+  guard_write_document_draft: [DOCUMENTS_READ_SCOPE, DOCUMENTS_WRITE_SCOPE],
+  guard_check_document: [DOCUMENTS_READ_SCOPE],
+  guard_explain: [],
+};
+
+/** Todos os escopos das ferramentas remotas (scopes_supported do PRM). */
+export const REMOTE_SCOPES: readonly string[] = [...new Set(Object.values(REMOTE_TOOL_SCOPES).flat())];
+
+export const REMOTE_INSTRUCTIONS = [
+  'HOC Guard: privacidade e LGPD de dentro do assistente.',
+  '- Site no ar: guard_scan_site, depois guard_get_scan_status a cada 15 s, depois guard_get_scan_results. Leia verdict antes da nota e repasse verdict_note. Se o status vier failed, ele já traz o motivo e o próximo passo. A análise entra em Scan no Guard: mande o link.',
+  '- Conta do Guard: finalidades (guard_*_purpose) e documentos (guard_*_document*). Tudo vira rascunho; quem publica é a pessoa, na tela do Guard, pelo link que a ferramenta devolve.',
+  '- Conceito ou artigo da LGPD: guard_explain. Não invente artigo, resolução nem prazo.',
+].join('\n');
+
+/** Recusa do Bearer vista nesta requisição; vira 401/403 com WWW-Authenticate. */
+export type Challenge = { error: 'invalid_token' } | { error: 'insufficient_scope' };
+
+/** Estado de UMA requisição HTTP. Vive em authInfo.extra, nunca em variável de módulo. */
+export interface RemoteRequestScope {
+  challenge?: Challenge | undefined;
+  /** O core aceitou o Bearer ao menos uma vez nesta requisição (resposta 2xx). */
+  accepted?: boolean;
+}
+
+export class CoreOnlyError extends Error {
+  constructor() {
+    super('Destino fora do core do Guard: o pedido não foi enviado.');
+    this.name = 'CoreOnlyError';
+  }
+}
+
+function insufficientScope(response: Response, body: string): boolean {
+  if (/insufficient_scope/.test(response.headers.get('www-authenticate') ?? '')) return true;
+  try {
+    const p = JSON.parse(body) as { type?: unknown; motivo?: unknown; error?: unknown };
+    return (
+      (typeof p.type === 'string' && p.type.endsWith(':insufficient-scope')) ||
+      p.motivo === 'insufficient-scope' ||
+      p.error === 'insufficient_scope'
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * fetch da requisição: só fala com a origem do core (o Bearer nunca vai a
+ * outro serviço) e anota no escopo quando o core recusa o token. Uma chamada
+ * bem-sucedida depois limpa a anotação (a ferramenta pode ter seguido por
+ * outro caminho e dado certo).
+ */
+export function coreOnlyFetch(coreOrigin: string, scope: RemoteRequestScope, baseFetch: typeof fetch = fetch): typeof fetch {
+  return async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.origin !== coreOrigin) throw new CoreOnlyError();
+    const response = await baseFetch(input, { ...init, redirect: 'manual' });
+    if (response.status === 401) {
+      scope.challenge = { error: 'invalid_token' };
+    } else if (response.status === 403 && insufficientScope(response, await response.clone().text())) {
+      scope.challenge = { error: 'insufficient_scope' };
+    } else if (response.ok) {
+      scope.challenge = undefined;
+      scope.accepted = true;
+    }
+    return response;
+  };
+}
+
+/** Token da requisição. Sem renovação: quem renova é o cliente MCP, com o servidor de autorização. */
+function requestTokens(token: string | null): TokenProvider {
+  return {
+    currentToken: async () => token,
+    forceRefresh: async () => null,
+    // O servidor MCP não decodifica o token: supõe todos os escopos e deixa o core decidir.
+    currentScopes: async () => [...REMOTE_SCOPES],
+  };
+}
+
+export interface RemoteServerOptions {
+  /** fetch de baixo (testes). Padrão: o fetch global. */
+  baseFetch?: typeof fetch;
+}
+
+/** McpServer de uma requisição HTTP, preso ao Bearer e ao escopo dela. */
+export function createRemoteServer(base: Config, authInfo: AuthInfo | undefined, opts: RemoteServerOptions = {}): McpServer {
+  const scope = (authInfo?.extra?.['scope'] as RemoteRequestScope | undefined) ?? {};
+  const coreOrigin = new URL(base.authUrl ?? DEFAULT_AUTH_URL).origin;
+  const config: Config = {
+    ...base,
+    // Token de serviço interno nunca acompanha pedido de fora, e nada usa a
+    // empresa configurada no processo: a empresa é a do token, decidida no core.
+    serviceToken: undefined,
+    tenant: '',
+    remote: true,
+    scanViaCore: true,
+    telemetry: false,
+    fetchImpl: coreOnlyFetch(coreOrigin, scope, opts.baseFetch),
+  };
+  const tokens = requestTokens(authInfo?.token ?? null);
+  const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION }, { instructions: REMOTE_INSTRUCTIONS });
+  registerScanTools(server, new AuditorClient(config, tokens));
+  registerExplainTool(server);
+  registerPurposeTools(server, config, tokens);
+  registerDocumentTools(server, config, tokens);
+  return server;
+}

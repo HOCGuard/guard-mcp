@@ -214,3 +214,59 @@ test('401 sem bearer nenhum (uso interno, sem login): não tenta refresh, erro g
   await assert.rejects(() => client.getStatus('1'), AuditorError);
   assert.equal(auditor.chamadas.length, 1);
 });
+
+// --- modo remoto e id da análise (revisão de segurança, Hguard-3440) -------
+
+const ESCOPOS_AUDIT = async () => ['read:gcc.audit:tenant', 'write:gcc.audit:tenant'];
+
+test('jobId com ".." ou barra: recusa antes de montar a URL, sem chamada', async () => {
+  const srv = await mockServer(() => ({ status: 200, body: {} }));
+  const client = new AuditorClient(baseConfig({ apiUrl: srv.url, serviceToken: 'svc' }), fakeTokens());
+  for (const id of ['..', '../admin', 'a/b', '..%2f', 'x'.repeat(65)]) {
+    await assert.rejects(client.getStatus(id), AuditorError, id);
+    await assert.rejects(client.getReport(id), AuditorError, id);
+  }
+  assert.equal(srv.chamadas.length, 0);
+});
+
+test('remoto: gcc recusa a rota, NÃO cai em /api/v1/consent/audit nem manda tenant', async () => {
+  const core = await mockServer(() => ({ status: 403, body: { type: 'urn:hoc:error:agent:blocked', motivo: 'agent-route-not-allowed', detail: 'fechado' } }));
+  const client = new AuditorClient(
+    baseConfig({ authUrl: core.url, tenant: 'empresa-do-processo', remote: true }),
+    fakeTokens({ currentToken: async () => 'tok', currentScopes: ESCOPOS_AUDIT }),
+  );
+  await assert.rejects(client.startScan('https://site.exemplo', 'nextjs'), AuditorError);
+  assert.deepEqual(core.chamadas.map((c) => c.url), ['/api/v1/gcc/audits']);
+});
+
+test('remoto: sem escopo de auditoria, recusa sem chamar nada e sem pedir guard_login', async () => {
+  const core = await mockServer(() => ({ status: 200, body: { job_id: 'x' } }));
+  const client = new AuditorClient(
+    baseConfig({ authUrl: core.url, remote: true }),
+    fakeTokens({ currentToken: async () => 'tok', currentScopes: async () => [] }),
+  );
+  await assert.rejects(client.startScan('https://site.exemplo', 'nextjs'), (e: Error) => {
+    assert.doesNotMatch(e.message, /guard_login/);
+    assert.match(e.message, /Reconecte o Guard no seu assistente/);
+    return true;
+  });
+  assert.equal(core.chamadas.length, 0);
+});
+
+test('remoto: scan_id do caminho de antes é recusado (só existe o do gcc)', async () => {
+  const core = await mockServer(() => ({ status: 200, body: { job_id: 'abc', status: 'done' } }));
+  const client = new AuditorClient(baseConfig({ authUrl: core.url, remote: true }), fakeTokens({ currentToken: async () => 'tok', currentScopes: ESCOPOS_AUDIT }));
+  await assert.rejects(client.getStatus('abc'), AuditorError);
+  await assert.rejects(client.getReport('abc'), AuditorError);
+  assert.equal(core.chamadas.length, 0);
+});
+
+test('remoto: 403 comum não pede guard_login', async () => {
+  const core = await mockServer(() => ({ status: 403, body: { detail: 'não' } }));
+  const client = new AuditorClient(baseConfig({ authUrl: core.url, remote: true }), fakeTokens({ currentToken: async () => 'tok', currentScopes: ESCOPOS_AUDIT }));
+  await assert.rejects(client.getStatus('gcc:01ABC'), (e: Error) => {
+    assert.doesNotMatch(e.message, /guard_login/);
+    assert.match(e.message, /Reconecte o Guard no seu assistente/);
+    return true;
+  });
+});
