@@ -68,7 +68,7 @@ export class AuditorClient {
 
   private async doFetch(base: string, path: string, bearer: string | null, init?: RequestInit): Promise<Response> {
     try {
-      return await fetch(`${base}${path}`, {
+      return await (this.#config.fetchImpl ?? fetch)(`${base}${path}`, {
         ...init,
         headers: {
           ...init?.headers,

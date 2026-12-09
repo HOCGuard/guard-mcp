@@ -61,12 +61,14 @@ export class DocumentsClient {
   readonly #credentialsPath: string;
   readonly #timeoutMs: number;
   readonly #tokens: TokenProvider;
+  readonly #fetch: typeof fetch;
 
   constructor(config: Config, tokens?: TokenProvider) {
     this.origin = new URL(config.authUrl ?? DEFAULT_AUTH_URL).origin;
     this.#credentialsPath = resolveCredentialsPath(config);
     this.#timeoutMs = config.requestTimeoutMs;
     this.#tokens = tokens ?? createTokenProvider(config);
+    this.#fetch = config.fetchImpl ?? fetch;
   }
 
   /** Tela do documento no Guard: situação, revisão e o botão de publicar. */
@@ -77,14 +79,17 @@ export class DocumentsClient {
   private async bearer(scope: string): Promise<string> {
     const token = await this.#tokens.currentToken();
     if (!token) throw new DocumentsError(`Você não está conectado ao HOC Guard (ou o login expirou). ${LOGIN}`, 401);
-    const granted = parseScopes((await loadCredentials(this.#credentialsPath))?.scope);
+    // Com currentScopes (modo remoto) o escopo vem do provedor, nunca do disco.
+    const granted = this.#tokens.currentScopes
+      ? await this.#tokens.currentScopes()
+      : parseScopes((await loadCredentials(this.#credentialsPath))?.scope);
     if (granted.length > 0 && !hasScope(granted, scope)) throw new DocumentsError(semPermissao(scope), 403, 'missing-scope');
     return token;
   }
 
   private async doFetch(path: string, token: string, init?: { method?: string; body?: unknown }): Promise<Response> {
     try {
-      return await fetch(`${this.origin}${path}`, {
+      return await this.#fetch(`${this.origin}${path}`, {
         method: init?.method ?? 'GET',
         headers: {
           Authorization: `Bearer ${token}`,

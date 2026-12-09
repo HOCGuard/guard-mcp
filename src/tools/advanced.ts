@@ -51,21 +51,7 @@ export function registerAdvancedTools(server: McpServer, sdkUrl: string): void {
     },
   );
 
-  server.registerTool(
-    'guard_explain',
-    {
-      description:
-        'Explica em português claro um achado de conformidade: o que é, por que importa, o que a LGPD diz e como corrigir. Passe finding_code (ex: tracker-sem-consentimento). Sem argumento, lista os códigos disponíveis.',
-      inputSchema: z.object({ finding_code: z.string().optional() }),
-      annotations: { title: 'Explicar achado', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    },
-    async ({ finding_code }) => {
-      if (!finding_code) return text({ codes: Object.keys(EXPLANATIONS) });
-      const e = explain(finding_code);
-      if (!e) return text({ error: `Código desconhecido: ${finding_code}`, codes: Object.keys(EXPLANATIONS) });
-      return text(e);
-    },
-  );
+  registerExplainTool(server);
 
   server.registerTool(
     'guard_make_compliant',
@@ -109,6 +95,25 @@ export function registerAdvancedTools(server: McpServer, sdkUrl: string): void {
           report_markdown: buildReport(antes.score, antes.findings),
         });
       } catch (error) { return fail(error); }
+    },
+  );
+}
+
+// Não lê projeto: também entra no modo HTTP (remoto).
+export function registerExplainTool(server: McpServer): void {
+  server.registerTool(
+    'guard_explain',
+    {
+      description:
+        'Explica em português claro um achado de conformidade: o que é, por que importa, o que a LGPD diz e como corrigir. Passe finding_code (ex: tracker-sem-consentimento). Sem argumento, lista os códigos disponíveis.',
+      inputSchema: z.object({ finding_code: z.string().optional() }),
+      annotations: { title: 'Explicar achado', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ finding_code }) => {
+      if (!finding_code) return text({ codes: Object.keys(EXPLANATIONS) });
+      const e = explain(finding_code);
+      if (!e) return text({ error: `Código desconhecido: ${finding_code}`, codes: Object.keys(EXPLANATIONS) });
+      return text(e);
     },
   );
 }

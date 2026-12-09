@@ -41,6 +41,12 @@ export interface Config {
    * interno, sem login) nunca muda: continua direto em GUARD_API_URL.
    */
   scanViaCore?: boolean;
+  /**
+   * fetch usado nas chamadas HTTP aos serviços do Guard. Padrão: o fetch
+   * global. O modo HTTP (remoto) passa um fetch por requisição que só fala
+   * com o core e anota a recusa do Bearer.
+   */
+  fetchImpl?: typeof fetch;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
