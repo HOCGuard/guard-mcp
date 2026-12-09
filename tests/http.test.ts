@@ -502,15 +502,27 @@ test('limitador: mapa cheio de vivas recusa a chave nova, e libera após vencer'
   assert.equal(rl.take('d', now + 61_000), 0);
 });
 
-test('limite por IP: IPv6 do mesmo /64 divide a cota; IPv4 mapeado vale como IPv4', () => {
-  assert.equal(ipRateKey('2001:db8:1:2::1'), ipRateKey('2001:db8:1:2:aaaa:bbbb:cccc:dddd'));
-  assert.notEqual(ipRateKey('2001:db8:1:2::1'), ipRateKey('2001:db8:1:3::1'));
+test('limite por IP: IPv6 da mesma /48 divide a cota; IPv4 mapeado vale como IPv4', () => {
+  assert.equal(ipRateKey('2001:db8:1:2::1'), ipRateKey('2001:db8:1:ffff:aaaa:bbbb:cccc:dddd'));
+  assert.notEqual(ipRateKey('2001:db8:1:2::1'), ipRateKey('2001:db8:2:2::1'));
   assert.equal(ipRateKey('::ffff:1.2.3.4'), '1.2.3.4');
   assert.equal(ipRateKey('::ffff:102:304'), '1.2.3.4');
   assert.equal(ipRateKey('1.2.3.4'), '1.2.3.4');
   const rl = new RateLimiter(1);
   assert.equal(rl.take(ipRateKey('2001:db8::1')), 0);
   assert.ok(rl.take(ipRateKey('2001:db8::ffff')) > 0);
+});
+
+test('limitador cheio: chave isenta passa sem ser contada; desconhecida recebe recusa e loga', () => {
+  let avisos = 0;
+  const rl = new RateLimiter(10, 2, () => avisos++);
+  const now = 1_000_000;
+  rl.take('a', now);
+  rl.take('b', now);
+  assert.equal(rl.take('aceito', now, true), 0);
+  assert.equal(rl.size, 2);
+  assert.ok(rl.take('desconhecido', now) > 0);
+  assert.ok(avisos >= 1);
 });
 
 test('limitadores separados: IPs não enchem o mapa dos tokens', () => {

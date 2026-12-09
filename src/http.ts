@@ -153,15 +153,20 @@ export class RateLimiter {
   readonly #limit: number;
   readonly #maxKeys: number;
   readonly #hits = new Map<string, { count: number; resetAt: number }>();
-  constructor(limit: number, maxKeys = RATE_MAX_KEYS) {
+  readonly #onFull: (() => void) | undefined;
+  constructor(limit: number, maxKeys = RATE_MAX_KEYS, onFull?: () => void) {
     this.#limit = limit;
     this.#maxKeys = maxKeys;
+    this.#onFull = onFull;
   }
   get size(): number {
     return this.#hits.size;
   }
-  /** Segundos até liberar, ou 0 se pode seguir. */
-  take(key: string, now = Date.now()): number {
+  /**
+   * Segundos até liberar, ou 0 se pode seguir. Com `exempt`, chave nova que
+   * não cabe no mapa cheio segue sem ser contada em vez de ser recusada.
+   */
+  take(key: string, now = Date.now(), exempt = false): number {
     const cur = this.#hits.get(key);
     if (cur && cur.resetAt > now) {
       cur.count += 1;
@@ -174,7 +179,10 @@ export class RateLimiter {
         if (v.resetAt > now || n++ >= RATE_PRUNE_STEPS) break;
         this.#hits.delete(k);
       }
-      if (this.#hits.size >= this.#maxKeys) return Math.ceil(RATE_WINDOW_MS / 1000);
+      if (this.#hits.size >= this.#maxKeys) {
+        this.#onFull?.();
+        return exempt ? 0 : Math.ceil(RATE_WINDOW_MS / 1000);
+      }
     }
     this.#hits.set(key, { count: 1, resetAt: now + RATE_WINDOW_MS });
     return 0;
@@ -183,7 +191,7 @@ export class RateLimiter {
 
 /**
  * Chave do limite por IP. IPv4 mapeado em IPv6 vale como IPv4; IPv6 agrupa
- * pelo prefixo /64, senão um atacante com um bloco inteiro teria cota infinita.
+ * pelo prefixo /48 (uma /48 tem 65 mil /64, que encheriam o mapa), senão um atacante com um bloco inteiro teria cota infinita.
  */
 export function ipRateKey(ip: string): string {
   const bare = ip.split('%')[0]!.toLowerCase();
@@ -204,7 +212,7 @@ export function ipRateKey(ip: string): string {
   if (hex[4] === 0 && hex[5] === 0xffff && hex.slice(0, 4).every((g) => g === 0)) {
     return `${hex[6]! >> 8}.${hex[6]! & 255}.${hex[7]! >> 8}.${hex[7]! & 255}`;
   }
-  return `${hex.slice(0, 4).map((g) => g.toString(16)).join(':')}::/64`;
+  return `${hex.slice(0, 3).map((g) => g.toString(16)).join(':')}::/48`;
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
@@ -328,7 +336,13 @@ export function createHttpApp(cfg: HttpConfig, opts: HttpAppOptions = {}): HttpA
     { responseMode: 'auto', maxRequestBodySize: cfg.maxBodyBytes, onerror: onError },
   );
   // Mapas separados: IP não autenticado não consegue encher o mapa dos tokens.
-  const ipLimiter = new RateLimiter(cfg.rateLimitPerMinute);
+  let lastFullLog = 0;
+  const ipLimiter = new RateLimiter(cfg.rateLimitPerMinute, RATE_MAX_KEYS, () => {
+    const t = Date.now();
+    if (t - lastFullLog < 60_000) return;
+    lastFullLog = t;
+    onError(new Error('limitador de IP cheio: chaves novas sem token aceito estão sendo recusadas'));
+  });
   const tokLimiter = new RateLimiter(cfg.rateLimitPerMinute);
   // Hashes de token que o core já aceitou. Só eles têm cota própria: token
   // inventado não cria cota nova nem gasta a de ninguém (fica no limite por IP).
@@ -359,7 +373,11 @@ export function createHttpApp(cfg: HttpConfig, opts: HttpAppOptions = {}): HttpA
       sendJson(res, 403, { error: 'forbidden', error_description: 'Pedido fora do caminho esperado.' });
       return;
     }
-    const waitIp = ipLimiter.take(ipRateKey(ip));
+    // Token já aceito pelo core não é barrado por enchente de IPs: segue sem
+    // contagem por IP (continua contado no tokLimiter).
+    const preMatch = typeof req.headers.authorization === 'string' && req.headers.authorization.length <= MAX_TOKEN_LENGTH + 7 ? BEARER.exec(req.headers.authorization) : null;
+    const preKey = preMatch?.[1] ? createHash('sha256').update(preMatch[1]).digest('hex').slice(0, 32) : undefined;
+    const waitIp = ipLimiter.take(ipRateKey(ip), Date.now(), preKey !== undefined && accepted.get(preKey) === true);
     if (waitIp) {
       sendJson(res, 429, { error: 'rate_limited' }, { 'retry-after': String(waitIp) });
       return;
