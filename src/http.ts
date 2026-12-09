@@ -163,10 +163,9 @@ export class RateLimiter {
     return this.#hits.size;
   }
   /**
-   * Segundos até liberar, ou 0 se pode seguir. Com `exempt`, chave nova que
-   * não cabe no mapa cheio segue sem ser contada em vez de ser recusada.
+   * Segundos até liberar, ou 0 se pode seguir.
    */
-  take(key: string, now = Date.now(), exempt = false): number {
+  take(key: string, now = Date.now()): number {
     const cur = this.#hits.get(key);
     if (cur && cur.resetAt > now) {
       cur.count += 1;
@@ -181,7 +180,7 @@ export class RateLimiter {
       }
       if (this.#hits.size >= this.#maxKeys) {
         this.#onFull?.();
-        return exempt ? 0 : Math.ceil(RATE_WINDOW_MS / 1000);
+        return Math.ceil(RATE_WINDOW_MS / 1000);
       }
     }
     this.#hits.set(key, { count: 1, resetAt: now + RATE_WINDOW_MS });
@@ -373,11 +372,14 @@ export function createHttpApp(cfg: HttpConfig, opts: HttpAppOptions = {}): HttpA
       sendJson(res, 403, { error: 'forbidden', error_description: 'Pedido fora do caminho esperado.' });
       return;
     }
-    // Token já aceito pelo core não é barrado por enchente de IPs: segue sem
-    // contagem por IP (continua contado no tokLimiter).
+    // Troca deliberada: token que o core já aceitou NÃO passa pelo limite por
+    // IP, só pelo tokLimiter. Assim um balde de IP (/48) cheio por outra pessoa
+    // da mesma rede não bloqueia quem já está autenticado. O limite por IP vale
+    // só para token ainda não aceito (que só chega a 401, ao PRM ou à primeira
+    // chamada ao core).
     const preMatch = typeof req.headers.authorization === 'string' && req.headers.authorization.length <= MAX_TOKEN_LENGTH + 7 ? BEARER.exec(req.headers.authorization) : null;
     const preKey = preMatch?.[1] ? createHash('sha256').update(preMatch[1]).digest('hex').slice(0, 32) : undefined;
-    const waitIp = ipLimiter.take(ipRateKey(ip), Date.now(), preKey !== undefined && accepted.get(preKey) === true);
+    const waitIp = preKey !== undefined && accepted.get(preKey) === true ? 0 : ipLimiter.take(ipRateKey(ip));
     if (waitIp) {
       sendJson(res, 429, { error: 'rate_limited' }, { 'retry-after': String(waitIp) });
       return;

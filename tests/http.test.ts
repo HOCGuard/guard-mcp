@@ -365,6 +365,37 @@ test('429 por token só depois que o core aceitou o token; token recusado não g
   await s.fechar();
 });
 
+test('balde de IP esgotado: token aceito passa, desconhecido leva 429, aceito acima da cota leva 429', async () => {
+  const s = await subir({ GUARD_MCP_RATE_LIMIT: '3' });
+  const chama = (token: string) =>
+    fetch(s.url, {
+      method: 'POST',
+      headers: { ...POST_MCP, authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'guard_list_purposes', arguments: {} } }),
+    });
+  rotas = () => ({ status: 200, body: { data: [] } });
+  const bom = jwt('bom-ip');
+  // Primeira chamada: o core aceita o token (consome 1 do balde de IP).
+  const { c } = await cliente(bom, 'moderno', s.url);
+  await c.callTool({ name: 'guard_list_purposes', arguments: {} });
+  await c.close().catch(() => {});
+  // Esgota o balde de IP com token desconhecido (core recusa).
+  rotas = () => ({ status: 401, body: { error: 'invalid_token' } });
+  const desconhecido = jwt('desconhecido-ip');
+  const st: number[] = [];
+  for (let i = 0; i < 6; i++) st.push((await chama(desconhecido)).status);
+  assert.equal(st[st.length - 1], 429);
+  // Balde esgotado: desconhecido segue 429, aceito passa.
+  assert.equal((await chama(desconhecido)).status, 429);
+  rotas = () => ({ status: 200, body: { data: [] } });
+  assert.notEqual((await chama(bom)).status, 429);
+  // Aceito acima da própria cota: 429 pelo tokLimiter.
+  const sts: number[] = [];
+  for (let i = 0; i < 6; i++) sts.push((await chama(bom)).status);
+  assert.ok(sts.includes(429));
+  await s.fechar();
+});
+
 test('IP do cliente: X-Forwarded-For e CF-Connecting-IP com e sem a env', () => {
   const req = (headers: Record<string, string>) => ({ headers, socket: { remoteAddress: '172.18.0.5' } }) as never;
   const ambos = { 'x-forwarded-for': '1.1.1.1, 2.2.2.2', 'cf-connecting-ip': '3.3.3.3' };
@@ -513,13 +544,12 @@ test('limite por IP: IPv6 da mesma /48 divide a cota; IPv4 mapeado vale como IPv
   assert.ok(rl.take(ipRateKey('2001:db8::ffff')) > 0);
 });
 
-test('limitador cheio: chave isenta passa sem ser contada; desconhecida recebe recusa e loga', () => {
+test('limitador cheio: chave nova recebe recusa e loga', () => {
   let avisos = 0;
   const rl = new RateLimiter(10, 2, () => avisos++);
   const now = 1_000_000;
   rl.take('a', now);
   rl.take('b', now);
-  assert.equal(rl.take('aceito', now, true), 0);
   assert.equal(rl.size, 2);
   assert.ok(rl.take('desconhecido', now) > 0);
   assert.ok(avisos >= 1);
