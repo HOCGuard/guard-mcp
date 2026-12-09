@@ -1,5 +1,5 @@
 import type { Config } from './config.ts';
-import { DEFAULT_AUTH_URL } from './config.ts';
+import { DEFAULT_AUTH_URL, RECONECTE } from './config.ts';
 import { resolveCredentialsPath, loadCredentials } from './credentials.ts';
 import { createTokenProvider, type TokenProvider } from './auth/session.ts';
 
@@ -109,6 +109,7 @@ export class PurposesClient {
   readonly #timeoutMs: number;
   readonly #tokens: TokenProvider;
   readonly #fetch: typeof fetch;
+  readonly #login: string;
 
   constructor(config: Config, tokens?: TokenProvider) {
     this.origin = new URL(config.authUrl ?? DEFAULT_AUTH_URL).origin;
@@ -116,6 +117,7 @@ export class PurposesClient {
     this.#timeoutMs = config.requestTimeoutMs;
     this.#tokens = tokens ?? createTokenProvider(config);
     this.#fetch = config.fetchImpl ?? fetch;
+    this.#login = config.remote ? RECONECTE : loginHint();
   }
 
   reviewLink(purposeId: string): string {
@@ -129,14 +131,14 @@ export class PurposesClient {
   private async bearer(scope: string): Promise<string> {
     const token = await this.#tokens.currentToken();
     if (!token) {
-      throw new PurposesError(`Você não está conectado ao HOC Guard (ou o login expirou). ${loginHint()}`, 401);
+      throw new PurposesError(`Você não está conectado ao HOC Guard (ou o login expirou). ${this.#login}`, 401);
     }
     // Com currentScopes (modo remoto) o escopo vem do provedor, nunca do disco.
     const granted = this.#tokens.currentScopes
       ? await this.#tokens.currentScopes()
       : parseScopes((await loadCredentials(this.#credentialsPath))?.scope);
     if (granted.length > 0 && !hasScope(granted, scope)) {
-      throw new PurposesError(missingScopeMessage(scope), 403, 'missing-scope');
+      throw new PurposesError(missingScopeMessage(scope, this.#login), 403, 'missing-scope');
     }
     return token;
   }
@@ -175,7 +177,7 @@ export class PurposesClient {
     }
 
     const text = await response.text();
-    if (!response.ok) throw httpError(response.status, text, scope);
+    if (!response.ok) throw httpError(response.status, text, scope, this.#login);
     return text ? (JSON.parse(text) as T) : ({} as T);
   }
 
@@ -227,15 +229,15 @@ export class PurposesClient {
   }
 }
 
-function missingScopeMessage(scope: string): string {
+function missingScopeMessage(scope: string, login: string): string {
   return scope === PURPOSES_WRITE_SCOPE
-    ? `Seu login não permite editar finalidades. Se você entrou antes desta versão, ${loginHint()} Se já fez isso, o papel da sua conta no Guard não permite editar finalidades: peça a um administrador.`
-    : `Seu login não permite consultar finalidades. Se você entrou antes desta versão, ${loginHint()} Se já fez isso, o papel da sua conta no Guard não dá acesso às finalidades: peça a um administrador.`;
+    ? `Seu login não permite editar finalidades. Se você entrou antes desta versão, ${login} Se já fez isso, o papel da sua conta no Guard não permite editar finalidades: peça a um administrador.`
+    : `Seu login não permite consultar finalidades. Se você entrou antes desta versão, ${login} Se já fez isso, o papel da sua conta no Guard não dá acesso às finalidades: peça a um administrador.`;
 }
 
 // Erros RFC 7807 com type = urn:hoc:error:<...>:<code>. `code` fica só com o
 // último segmento (ex: purpose-has-other-draft) para as ferramentas compararem.
-function httpError(status: number, body: string, scope: string): PurposesError {
+function httpError(status: number, body: string, scope: string, login: string): PurposesError {
   let parsed: { type?: string; code?: string; error?: string; detail?: string; message?: string; title?: string; motivo?: string } = {};
   try {
     parsed = JSON.parse(body) as typeof parsed;
@@ -258,7 +260,7 @@ function httpError(status: number, body: string, scope: string): PurposesError {
   const detail = parsed.detail ?? parsed.message ?? parsed.title ?? (parsed.error && !parsed.error.includes(':') ? parsed.error : undefined);
 
   if (status === 401) {
-    return new PurposesError(`Seu login do Guard expirou ou foi revogado. ${loginHint()}`, status, code);
+    return new PurposesError(`Seu login do Guard expirou ou foi revogado. ${login}`, status, code);
   }
   // gcc, fail-closed (D4): sem o header de política que o proxy do core injeta,
   // não há como saber se o agente pode propor. Transitório: normalmente some no
@@ -284,7 +286,7 @@ function httpError(status: number, body: string, scope: string): PurposesError {
     );
   }
   if (status === 403) {
-    return new PurposesError(missingScopeMessage(scope), status, code);
+    return new PurposesError(missingScopeMessage(scope, login), status, code);
   }
   if (status === 404) {
     return new PurposesError('Finalidade ou versão não encontrada nesta conta. Confira o id com guard_list_purposes.', status, code);

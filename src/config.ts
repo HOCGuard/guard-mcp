@@ -47,7 +47,15 @@ export interface Config {
    * com o core e anota a recusa do Bearer.
    */
   fetchImpl?: typeof fetch;
+  /**
+   * Modo HTTP (MCP remoto): sem login local nem configuração de empresa do
+   * processo. As mensagens pedem para reconectar no assistente, não guard_login.
+   */
+  remote?: boolean;
 }
+
+/** Como pedir login de novo no modo remoto: quem conecta é o assistente. */
+export const RECONECTE = 'Reconecte o Guard no seu assistente.';
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {

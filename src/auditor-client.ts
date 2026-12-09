@@ -1,6 +1,6 @@
 import type { Config } from './config.ts';
 import { hasScope } from './scopes.ts';
-import { DEFAULT_API_URL, DEFAULT_AUTH_URL } from './config.ts';
+import { DEFAULT_API_URL, DEFAULT_AUTH_URL, RECONECTE } from './config.ts';
 import type { RawReport } from './findings.ts';
 import { createTokenProvider, type TokenProvider } from './auth/session.ts';
 import type { ScanFailure } from './scan-failure.ts';
@@ -99,7 +99,11 @@ export class AuditorClient {
     // Hguard-2583: sem login, sem token de serviço e com o GUARD_API_URL padrão
     // não há para onde ir; antes isso virava "fetch failed" em localhost.
     if (!bearer && !this.#config.serviceToken && this.#config.apiUrl === DEFAULT_API_URL) {
-      throw new AuditorError('A varredura precisa do login no HOC Guard. Rode guard_login, conclua com guard_login_check e varra de novo.');
+      throw new AuditorError(
+        this.#config.remote
+          ? `A varredura precisa da conexão com o HOC Guard. ${RECONECTE}`
+          : 'A varredura precisa do login no HOC Guard. Rode guard_login, conclua com guard_login_check e varra de novo.',
+      );
     }
     let base = base0 ?? this.targetBase(bearer);
     let response = await this.doFetch(base, path, bearer, init);
@@ -117,12 +121,18 @@ export class AuditorClient {
     }
 
     const body = await response.text();
-    if (!response.ok) throw errorFrom(response.status, body, bearer !== null);
+    if (!response.ok) throw errorFrom(response.status, body, bearer !== null, this.#config.remote === true);
     return body ? (JSON.parse(body) as T) : ({} as T);
   }
 
   async startScan(url: string, framework: string): Promise<StartedScan> {
-    if (await this.viaGcc()) {
+    // Modo remoto: só o caminho pelo gcc (domínio verificado da empresa do
+    // token). O caminho de antes mandaria qualquer URL ao auditor com o tenant
+    // do processo.
+    const remote = this.#config.remote === true;
+    const gcc = await this.viaGcc();
+    if (remote && !gcc) throw new AuditorError(`A conexão com o Guard não permite analisar sites. ${RECONECTE}`);
+    if (gcc) {
       try {
         const r = await this.request<{ audit_report_id?: string; status?: string }>(
           '/api/v1/gcc/audits',
@@ -140,7 +150,7 @@ export class AuditorClient {
           link: reportLink(this.#authOrigin, r.audit_report_id),
         };
       } catch (error) {
-        if (!(error instanceof AuditorError && error.code && ROTA_AINDA_FECHADA.has(error.code))) throw error;
+        if (remote || !(error instanceof AuditorError && error.code && ROTA_AINDA_FECHADA.has(error.code))) throw error;
       }
     }
     return this.request<StartedScan>('/audit', {
@@ -172,11 +182,19 @@ export class AuditorClient {
         ? { job_id: jobId, status, link, failure: { code: failureCodeOf(rel) } }
         : { job_id: jobId, status, link };
     }
-    return this.request<ScanStatus>(`/audit/${encodeURIComponent(jobId)}/status`);
+    return this.request<ScanStatus>(`/audit/${this.auditId(jobId)}/status`);
   }
 
   async getReport(jobId: string): Promise<RawReport> {
-    return this.request<RawReport>(`/audit/${encodeURIComponent(jobId)}/report`);
+    return this.request<RawReport>(`/audit/${this.auditId(jobId)}/report`);
+  }
+
+  /** Id do caminho de antes, conferido antes de entrar na URL. No remoto esse caminho não existe. */
+  private auditId(jobId: string): string {
+    if (this.#config.remote === true || !ID_ANALISE.test(jobId)) {
+      throw new AuditorError('scan_id inválido. Use o scan_id devolvido por guard_scan_site.');
+    }
+    return jobId;
   }
 }
 
@@ -194,7 +212,7 @@ function extractDetail(body: string): string | undefined {
 }
 
 // Sem retry (só há retry em 401, em request() acima).
-function errorFrom(status: number, body: string, hadBearer: boolean): AuditorError {
+function errorFrom(status: number, body: string, hadBearer: boolean, remote: boolean): AuditorError {
   const parsed = parseBody(body);
 
   // Contrato Agentes de IA (Etapas 2-4), D2/4.2: guardrail da empresa aplicado
@@ -221,7 +239,7 @@ function errorFrom(status: number, body: string, hadBearer: boolean): AuditorErr
 
   // Login expirado/invalido no meio do caminho: mensagem acionavel.
   if (hadBearer && (status === 401 || status === 403)) {
-    return new AuditorError('Seu login do Guard expirou ou não vale pra este domínio. Rode guard_login de novo.', status);
+    return new AuditorError(`Seu login do Guard expirou ou não vale pra este domínio. ${remote ? RECONECTE : 'Rode guard_login de novo.'}`, status);
   }
   return new AuditorError(extractDetail(body) ?? `Serviço respondeu ${status}`, status);
 }

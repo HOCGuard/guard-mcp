@@ -1,6 +1,6 @@
 import type { Config } from './config.ts';
 import { hasScope, parseScopes } from './scopes.ts';
-import { DEFAULT_AUTH_URL } from './config.ts';
+import { DEFAULT_AUTH_URL, RECONECTE } from './config.ts';
 import { resolveCredentialsPath, loadCredentials } from './credentials.ts';
 import { createTokenProvider, type TokenProvider } from './auth/session.ts';
 import type { DocumentoDoEditor } from './generate/documento.ts';
@@ -62,6 +62,7 @@ export class DocumentsClient {
   readonly #timeoutMs: number;
   readonly #tokens: TokenProvider;
   readonly #fetch: typeof fetch;
+  readonly #login: string;
 
   constructor(config: Config, tokens?: TokenProvider) {
     this.origin = new URL(config.authUrl ?? DEFAULT_AUTH_URL).origin;
@@ -69,6 +70,7 @@ export class DocumentsClient {
     this.#timeoutMs = config.requestTimeoutMs;
     this.#tokens = tokens ?? createTokenProvider(config);
     this.#fetch = config.fetchImpl ?? fetch;
+    this.#login = config.remote ? RECONECTE : LOGIN;
   }
 
   /** Tela do documento no Guard: situação, revisão e o botão de publicar. */
@@ -78,12 +80,12 @@ export class DocumentsClient {
 
   private async bearer(scope: string): Promise<string> {
     const token = await this.#tokens.currentToken();
-    if (!token) throw new DocumentsError(`Você não está conectado ao HOC Guard (ou o login expirou). ${LOGIN}`, 401);
+    if (!token) throw new DocumentsError(`Você não está conectado ao HOC Guard (ou o login expirou). ${this.#login}`, 401);
     // Com currentScopes (modo remoto) o escopo vem do provedor, nunca do disco.
     const granted = this.#tokens.currentScopes
       ? await this.#tokens.currentScopes()
       : parseScopes((await loadCredentials(this.#credentialsPath))?.scope);
-    if (granted.length > 0 && !hasScope(granted, scope)) throw new DocumentsError(semPermissao(scope), 403, 'missing-scope');
+    if (granted.length > 0 && !hasScope(granted, scope)) throw new DocumentsError(semPermissao(scope, this.#login), 403, 'missing-scope');
     return token;
   }
 
@@ -115,7 +117,7 @@ export class DocumentsClient {
       }
     }
     const text = await response.text();
-    if (!response.ok) throw erroHttp(response.status, text, scope);
+    if (!response.ok) throw erroHttp(response.status, text, scope, this.#login);
     return text ? (JSON.parse(text) as T) : ({} as T);
   }
 
@@ -153,12 +155,12 @@ export class DocumentsClient {
   }
 }
 
-function semPermissao(scope: string): string {
+function semPermissao(scope: string, login: string): string {
   const acao = scope === DOCUMENTS_WRITE_SCOPE ? 'escrever rascunhos de documentos' : 'consultar documentos';
-  return `Seu login não permite ${acao}. Se você entrou antes desta versão, ${LOGIN} Se já fez isso, o papel da sua conta no Guard não permite: peça a um administrador.`;
+  return `Seu login não permite ${acao}. Se você entrou antes desta versão, ${login} Se já fez isso, o papel da sua conta no Guard não permite: peça a um administrador.`;
 }
 
-function erroHttp(status: number, body: string, scope: string): DocumentsError {
+function erroHttp(status: number, body: string, scope: string, login: string): DocumentsError {
   let p: { type?: string; detail?: string; title?: string; motivo?: string } = {};
   try {
     p = JSON.parse(body) as typeof p;
@@ -167,7 +169,7 @@ function erroHttp(status: number, body: string, scope: string): DocumentsError {
   }
   if (p.type === 'urn:hoc:error:agent:blocked') return new DocumentsError(p.detail ?? 'O Guard bloqueou esta ação para conexões MCP.', status, p.motivo);
   const code = p.type?.split(':').pop();
-  if (status === 401) return new DocumentsError(`Seu login do Guard expirou ou foi revogado. ${LOGIN}`, status, code);
+  if (status === 401) return new DocumentsError(`Seu login do Guard expirou ou foi revogado. ${login}`, status, code);
   if (code === 'publish-human-only') return new DocumentsError('A publicação é feita por uma pessoa na tela do Guard. O agente só escreve o rascunho.', status, code);
   if (code === 'agent-route-not-allowed' || code === 'agent-field-not-allowed' || code === 'agent-type-not-allowed') {
     return new DocumentsError(p.detail ?? 'O Guard não libera essa ação para conexões MCP.', status, code);
@@ -175,7 +177,7 @@ function erroHttp(status: number, body: string, scope: string): DocumentsError {
   if (code === 'document-revision-conflict' || status === 409) {
     return new DocumentsError('Alguém mudou o documento depois que você leu. Leia de novo com guard_get_document e escreva sobre a versão nova.', status, code);
   }
-  if (status === 403) return new DocumentsError(p.detail ?? semPermissao(scope), status, code);
+  if (status === 403) return new DocumentsError(p.detail ?? semPermissao(scope, login), status, code);
   if (status === 404) return new DocumentsError('Documento não encontrado nesta conta. Confira o id com guard_list_documents.', status, code);
   return new DocumentsError(p.detail ?? p.title ?? `O Guard respondeu ${status}.`, status, code);
 }
