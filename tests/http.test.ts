@@ -4,7 +4,7 @@ import { createServer as createNodeServer, request as httpRequest, type Server }
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { clientIp, createHttpApp, ExpiringMap, loadHttpConfig, tokenFitsResource, type HttpApp } from '../src/http.ts';
+import { clientIp, createHttpApp, ExpiringMap, ipRateKey, loadHttpConfig, RateLimiter, tokenFitsResource, type HttpApp } from '../src/http.ts';
 import { coreOnlyFetch, CoreOnlyError, REMOTE_SCOPES, REMOTE_TOOL_SCOPES, type RemoteRequestScope } from '../src/remote.ts';
 
 // Core falso: grava o que chega (com o Authorization) e responde pela rota do teste.
@@ -480,4 +480,45 @@ test('mapa com prazo: teto rígido descarta o mais antigo', () => {
   venc.set('b', 2, 5000);
   assert.equal(venc.get('b', 2000), 2);
   assert.equal(venc.size, 1);
+});
+
+test('limitador: encher o mapa com IPs novos não zera quem está no limite', () => {
+  const rl = new RateLimiter(2, 5);
+  const now = 1_000_000;
+  assert.equal(rl.take('alvo', now), 0);
+  assert.equal(rl.take('alvo', now), 0);
+  assert.ok(rl.take('alvo', now) > 0);
+  for (let i = 0; i < 50; i++) rl.take(`novo${i}`, now);
+  assert.ok(rl.take('alvo', now) > 0);
+  assert.ok(rl.size <= 5);
+});
+
+test('limitador: mapa cheio de vivas recusa a chave nova, e libera após vencer', () => {
+  const rl = new RateLimiter(10, 3);
+  const now = 1_000_000;
+  for (const k of ['a', 'b', 'c']) assert.equal(rl.take(k, now), 0);
+  assert.ok(rl.take('d', now) > 0);
+  assert.equal(rl.take('a', now), 0);
+  assert.equal(rl.take('d', now + 61_000), 0);
+});
+
+test('limite por IP: IPv6 do mesmo /64 divide a cota; IPv4 mapeado vale como IPv4', () => {
+  assert.equal(ipRateKey('2001:db8:1:2::1'), ipRateKey('2001:db8:1:2:aaaa:bbbb:cccc:dddd'));
+  assert.notEqual(ipRateKey('2001:db8:1:2::1'), ipRateKey('2001:db8:1:3::1'));
+  assert.equal(ipRateKey('::ffff:1.2.3.4'), '1.2.3.4');
+  assert.equal(ipRateKey('::ffff:102:304'), '1.2.3.4');
+  assert.equal(ipRateKey('1.2.3.4'), '1.2.3.4');
+  const rl = new RateLimiter(1);
+  assert.equal(rl.take(ipRateKey('2001:db8::1')), 0);
+  assert.ok(rl.take(ipRateKey('2001:db8::ffff')) > 0);
+});
+
+test('limitadores separados: IPs não enchem o mapa dos tokens', () => {
+  const ips = new RateLimiter(5, 3);
+  const toks = new RateLimiter(5, 3);
+  toks.take('tokA');
+  for (let i = 0; i < 20; i++) ips.take(`ip${i}`);
+  assert.equal(toks.size, 1);
+  assert.equal(toks.take('tokB'), 0);
+  assert.equal(toks.size, 2);
 });

@@ -18,6 +18,7 @@ const RATE_WINDOW_MS = 60_000;
 // Tetos rígidos dos mapas em memória: passou, sai o mais antigo.
 const RATE_MAX_KEYS = 20_000;
 const ACCEPTED_MAX = 10_000;
+const RATE_PRUNE_STEPS = 64;
 const ACCEPTED_TTL_MS = 60 * 60_000;
 
 /**
@@ -142,24 +143,68 @@ export class ExpiringMap<V> {
   }
 }
 
-/** Janela fixa em memória. A chave do token é um hash: o token cru não fica guardado. */
+/**
+ * Janela fixa em memória. A chave do token é um hash: o token cru não fica
+ * guardado. Nunca descarta contador vivo: com o mapa cheio, tira só vencidos
+ * (custo limitado, do começo, que é a ordem de vencimento) e, se continuar
+ * cheio, recusa a chave NOVA (falha fechada), mantendo as existentes.
+ */
 export class RateLimiter {
   readonly #limit: number;
-  readonly #hits: ExpiringMap<{ count: number; resetAt: number }>;
+  readonly #maxKeys: number;
+  readonly #hits = new Map<string, { count: number; resetAt: number }>();
   constructor(limit: number, maxKeys = RATE_MAX_KEYS) {
     this.#limit = limit;
-    this.#hits = new ExpiringMap(maxKeys);
+    this.#maxKeys = maxKeys;
+  }
+  get size(): number {
+    return this.#hits.size;
   }
   /** Segundos até liberar, ou 0 se pode seguir. */
   take(key: string, now = Date.now()): number {
-    const cur = this.#hits.get(key, now);
-    if (!cur) {
-      this.#hits.set(key, { count: 1, resetAt: now + RATE_WINDOW_MS }, now + RATE_WINDOW_MS);
-      return 0;
+    const cur = this.#hits.get(key);
+    if (cur && cur.resetAt > now) {
+      cur.count += 1;
+      return cur.count > this.#limit ? Math.ceil((cur.resetAt - now) / 1000) : 0;
     }
-    cur.count += 1;
-    return cur.count > this.#limit ? Math.ceil((cur.resetAt - now) / 1000) : 0;
+    this.#hits.delete(key);
+    if (this.#hits.size >= this.#maxKeys) {
+      let n = 0;
+      for (const [k, v] of this.#hits) {
+        if (v.resetAt > now || n++ >= RATE_PRUNE_STEPS) break;
+        this.#hits.delete(k);
+      }
+      if (this.#hits.size >= this.#maxKeys) return Math.ceil(RATE_WINDOW_MS / 1000);
+    }
+    this.#hits.set(key, { count: 1, resetAt: now + RATE_WINDOW_MS });
+    return 0;
   }
+}
+
+/**
+ * Chave do limite por IP. IPv4 mapeado em IPv6 vale como IPv4; IPv6 agrupa
+ * pelo prefixo /64, senão um atacante com um bloco inteiro teria cota infinita.
+ */
+export function ipRateKey(ip: string): string {
+  const bare = ip.split('%')[0]!.toLowerCase();
+  if (isIP(bare) !== 6) return bare;
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(bare);
+  if (mapped) return mapped[1]!;
+  let text = bare;
+  const v4 = /(\d+\.\d+\.\d+\.\d+)$/.exec(text);
+  if (v4) {
+    const o = v4[1]!.split('.').map(Number);
+    text = text.slice(0, -v4[1]!.length) + ((o[0]! << 8) | o[1]!).toString(16) + ':' + ((o[2]! << 8) | o[3]!).toString(16);
+  }
+  const [head = '', tail] = text.split('::');
+  const h = head ? head.split(':') : [];
+  const t = tail ? tail.split(':') : [];
+  const groups = tail === undefined ? h : [...h, ...Array(8 - h.length - t.length).fill('0'), ...t];
+  const hex = groups.map((g) => parseInt(g, 16));
+  if (hex[4] === 0 && hex[5] === 0xffff && hex.slice(0, 4).every((g) => g === 0)) {
+    return `${hex[6]! >> 8}.${hex[6]! & 255}.${hex[7]! >> 8}.${hex[7]! & 255}`;
+  }
+  return `${hex.slice(0, 4).map((g) => g.toString(16)).join(':')}::/64`;
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
@@ -282,7 +327,9 @@ export function createHttpApp(cfg: HttpConfig, opts: HttpAppOptions = {}): HttpA
     (ctx) => createRemoteServer(cfg.core, ctx.authInfo, opts.baseFetch ? { baseFetch: opts.baseFetch } : {}),
     { responseMode: 'auto', maxRequestBodySize: cfg.maxBodyBytes, onerror: onError },
   );
-  const limiter = new RateLimiter(cfg.rateLimitPerMinute);
+  // Mapas separados: IP não autenticado não consegue encher o mapa dos tokens.
+  const ipLimiter = new RateLimiter(cfg.rateLimitPerMinute);
+  const tokLimiter = new RateLimiter(cfg.rateLimitPerMinute);
   // Hashes de token que o core já aceitou. Só eles têm cota própria: token
   // inventado não cria cota nova nem gasta a de ninguém (fica no limite por IP).
   const accepted = new ExpiringMap<true>(ACCEPTED_MAX);
@@ -312,7 +359,7 @@ export function createHttpApp(cfg: HttpConfig, opts: HttpAppOptions = {}): HttpA
       sendJson(res, 403, { error: 'forbidden', error_description: 'Pedido fora do caminho esperado.' });
       return;
     }
-    const waitIp = limiter.take(`ip:${ip}`);
+    const waitIp = ipLimiter.take(ipRateKey(ip));
     if (waitIp) {
       sendJson(res, 429, { error: 'rate_limited' }, { 'retry-after': String(waitIp) });
       return;
@@ -331,7 +378,7 @@ export function createHttpApp(cfg: HttpConfig, opts: HttpAppOptions = {}): HttpA
     }
     const tokenKey = createHash('sha256').update(token).digest('hex').slice(0, 32);
     if (accepted.get(tokenKey)) {
-      const waitTok = limiter.take(`tok:${tokenKey}`);
+      const waitTok = tokLimiter.take(tokenKey);
       if (waitTok) {
         sendJson(res, 429, { error: 'rate_limited' }, { 'retry-after': String(waitTok) });
         return;
