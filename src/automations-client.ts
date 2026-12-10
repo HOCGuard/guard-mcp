@@ -176,7 +176,8 @@ function erroHttp(status: number, body: string, login: string, retryAfter?: stri
   const code = p.code ?? p.type?.split(/[:/]/).pop();
   if (status === 401) return new AutomationsError(`Seu login do Guard expirou ou foi revogado. ${login}`, status, code);
   if (status === 429 && ctx === 'proposta' && (code === 'limite-propostas' || p.motivo === 'limite-propostas')) {
-    return new AutomationsError('Você já tem propostas pendentes demais. Espere uma pessoa decidir ou desista de alguma com guard_cancel_automation_proposal.', status, 'limite-propostas');
+    // O core manda o texto certo (o limite pausa a conexão por um tempo): ele vem primeiro.
+    return new AutomationsError(p.detail ?? 'O limite de propostas desta conexão foi atingido. Espere uma pessoa decidir as pendentes.', status, 'limite-propostas');
   }
   if (p.type === 'urn:hoc:error:agent:blocked') return new AutomationsError(p.detail ?? NAO_LIBERADO, status, p.motivo);
   if (status === 403 && code === 'scope-missing') return new AutomationsError(`Seu login não tem a permissão para consultar automações. ${login}`, status, code);

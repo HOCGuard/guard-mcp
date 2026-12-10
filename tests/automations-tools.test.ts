@@ -320,8 +320,10 @@ test('propor: 404 do alvo, 429 limite-propostas, 403 scope-missing', async () =>
   const c = await client();
   rotas = () => ({ status: 404, body: { code: 'workflow-nao-encontrado' } });
   assert.match(corpo(await c.callTool({ name: 'guard_propose_automation', arguments: { ...RASCUNHO, automacao_id: ID } })), /não encontrada/);
-  rotas = () => ({ status: 429, body: { type: 'https://docs.haganah.com/problems/limite-propostas', code: 'limite-propostas' } });
-  assert.match(corpo(await c.callTool({ name: 'guard_propose_automation', arguments: RASCUNHO })), /propostas pendentes demais/);
+  rotas = () => ({ status: 429, body: { type: 'urn:hoc:error:agent:blocked', status: 429, motivo: 'limite-propostas', detail: 'A conexão Claude chegou a 10 propostas e ficou pausada por 1 hora.' } });
+  assert.match(corpo(await c.callTool({ name: 'guard_propose_automation', arguments: RASCUNHO })), /ficou pausada por 1 hora/);
+  rotas = () => ({ status: 429, body: { code: 'limite-propostas' } });
+  assert.match(corpo(await c.callTool({ name: 'guard_propose_automation', arguments: RASCUNHO })), /limite de propostas/);
   rotas = () => ({ status: 403, body: { type: 'https://docs.haganah.com/problems/scope-missing', title: 'Forbidden' } });
   const r = await c.callTool({ name: 'guard_propose_automation', arguments: RASCUNHO });
   assert.match(corpo(r), /não tem a permissão.*guard_login/);
