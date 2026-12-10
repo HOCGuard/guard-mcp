@@ -160,9 +160,16 @@ export class AutomationsClient {
     return this.request(`/api/v1/workflows/agente/propostas/${encodeURIComponent(id)}/desistir`, { method: 'POST', body: {}, scope: AUTOMATIONS_PROPOSE_SCOPE });
   }
 
-  /** Link absoluto: o core devolve só o caminho do console. */
-  reviewLink(path: string): string {
-    return /^https?:\/\//.test(path) ? path : `${this.origin}${path}`;
+  /** Link absoluto do console: só caminho e query do valor do core; origem diferente da do console não vira link. */
+  reviewLink(valor: string | undefined | null): string | undefined {
+    if (!valor) return undefined;
+    try {
+      const u = new URL(valor, this.origin);
+      if (u.origin !== this.origin) return undefined;
+      return `${this.origin}${u.pathname}${u.search}`;
+    } catch {
+      return undefined;
+    }
   }
 }
 
@@ -180,12 +187,12 @@ function erroHttp(status: number, body: string, login: string, retryAfter?: stri
     return new AutomationsError(p.detail ?? 'O limite de propostas desta conexão foi atingido. Espere uma pessoa decidir as pendentes.', status, 'limite-propostas');
   }
   if (p.type === 'urn:hoc:error:agent:blocked') return new AutomationsError(p.detail ?? NAO_LIBERADO, status, p.motivo);
-  if (status === 403 && code === 'scope-missing') return new AutomationsError(`Seu login não tem a permissão para consultar automações. ${login}`, status, code);
+  if (status === 403 && code === 'scope-missing') return new AutomationsError(`Seu login não tem a permissão para ${ctx === 'proposta' ? 'propor' : 'consultar'} automações. ${login}`, status, code);
   // Demais 403 (plano, pacote): mensagem curta, sem mecânica interna.
   if (status === 403) return new AutomationsError(NAO_LIBERADO, status, code ?? p.motivo);
   if (status === 404 && ctx === 'proposta') return new AutomationsError('Proposta ou automação não encontrada nesta empresa. Confira o id com guard_list_automation_proposals ou guard_list_automations.', status, code);
   if (status === 404) return new AutomationsError('Automação não encontrada nesta empresa. Confira o id com guard_list_automations.', status, code);
-  if (status === 409) return new AutomationsError('Essa proposta já foi decidida por uma pessoa. Não há mais o que desistir.', status, code);
+  if (status === 409) return new AutomationsError(code === 'proposta-ja-decidida' ? 'Essa proposta já foi decidida por uma pessoa. Não há mais o que desistir.' : (p.detail ?? 'O Guard não aceitou o pedido agora (conflito). Confira o estado da proposta.'), status, code);
   if (status === 410) return new AutomationsError('Essa proposta passou do prazo e venceu. Se ainda valer, proponha de novo.', status, code);
   if (status === 429) {
     const seg = Number(retryAfter);

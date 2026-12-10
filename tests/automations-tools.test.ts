@@ -372,3 +372,29 @@ test('desistir: POST no id, 409 já decidida e 410 vencida', async () => {
   assert.ok(erro(inval));
   await c.close();
 });
+
+test('link de outra origem não vira link (propor e listar); listar só mostra os campos conhecidos', async () => {
+  const c = await client();
+  for (const ruim of ['https://evil.exemplo/x', '//evil.exemplo/x']) {
+    rotas = () => ({ status: 201, body: { data: { ...PROPOSTA, link: ruim } } });
+    const out = JSON.parse(corpo(await c.callTool({ name: 'guard_propose_automation', arguments: RASCUNHO })));
+    assert.equal(out.link, undefined, ruim);
+  }
+  rotas = () => ({ status: 200, body: { data: { propostas: [{ ...PROPOSTA, link: 'https://evil.exemplo/x', segredo: 'x' }], total: 1 } } });
+  const l = JSON.parse(corpo(await c.callTool({ name: 'guard_list_automation_proposals', arguments: {} })));
+  assert.equal(l.propostas[0].link, undefined);
+  assert.equal(l.propostas[0].segredo, undefined);
+  assert.equal(l.propostas[0].id, ID);
+  await c.close();
+});
+
+test('403 scope-missing ao propor diz propor; 409 que não é já-decidida mostra o detail do core', async () => {
+  const c = await client();
+  rotas = () => ({ status: 403, body: { type: 'https://docs.haganah.com/problems/scope-missing' } });
+  assert.match(corpo(await c.callTool({ name: 'guard_propose_automation', arguments: RASCUNHO })), /permissão para propor automações/);
+  assert.match(corpo(await c.callTool({ name: 'guard_list_automations', arguments: {} })), /permissão para consultar automações/);
+  rotas = () => ({ status: 409, body: { code: 'outro-conflito', detail: 'Conflito X do core.' } });
+  const r = await c.callTool({ name: 'guard_cancel_automation_proposal', arguments: { id: ID } });
+  assert.equal(corpo(r), 'Conflito X do core.');
+  await c.close();
+});

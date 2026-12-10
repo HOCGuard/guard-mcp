@@ -153,7 +153,7 @@ export function registerAutomationTools(server: McpServer, config: Config, token
           automacao_id: r.automacao_id ?? null,
           criada_em: r.criada_em,
           expira_em: r.expira_em,
-          link: r.link ? client.reviewLink(r.link) : undefined,
+          link: client.reviewLink(r.link),
           pendencias: r.pendencias ?? [],
           saidas: r.saidas ?? [],
           aviso:
@@ -175,7 +175,17 @@ export function registerAutomationTools(server: McpServer, config: Config, token
     async () => {
       try {
         const r = await client.listProposals();
-        const propostas = (r.propostas ?? []).map((p) => ({ ...p, link: p.link ? client.reviewLink(p.link) : undefined }));
+        const propostas = (r.propostas ?? []).map((p) => ({
+          id: p.id,
+          nome: p.nome,
+          situacao: p.situacao,
+          automacao_id: p.automacao_id ?? null,
+          criada_em: p.criada_em,
+          expira_em: p.expira_em,
+          decidida_em: p.decidida_em,
+          automacao_resultado_id: p.automacao_resultado_id ?? null,
+          link: client.reviewLink(p.link),
+        }));
         return text({ total: r.total ?? propostas.length, propostas });
       } catch (error) {
         return failure(error);
