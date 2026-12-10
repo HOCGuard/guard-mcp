@@ -8,7 +8,7 @@ import { SERVER_NAME, SERVER_VERSION } from './server.ts';
 import { registerExplainTool } from './tools/advanced.ts';
 import { registerDocumentTools } from './tools/documents.ts';
 import { registerAutomationTools } from './tools/automations.ts';
-import { AUTOMATIONS_READ_SCOPE } from './automations-client.ts';
+import { AUTOMATIONS_PROPOSE_SCOPE, AUTOMATIONS_READ_SCOPE } from './automations-client.ts';
 import { registerPurposeTools } from './tools/purposes.ts';
 import { registerScanTools } from './tools/scan.ts';
 
@@ -36,6 +36,9 @@ export const REMOTE_TOOL_SCOPES: Readonly<Record<string, readonly string[]>> = {
   guard_get_automation: [AUTOMATIONS_READ_SCOPE],
   guard_search_steps: [AUTOMATIONS_READ_SCOPE],
   guard_check_automation: [AUTOMATIONS_READ_SCOPE],
+  guard_propose_automation: [AUTOMATIONS_PROPOSE_SCOPE],
+  guard_list_automation_proposals: [AUTOMATIONS_PROPOSE_SCOPE],
+  guard_cancel_automation_proposal: [AUTOMATIONS_PROPOSE_SCOPE],
   guard_explain: [],
 };
 
@@ -46,7 +49,7 @@ export const REMOTE_INSTRUCTIONS = [
   'HOC Guard: privacidade e LGPD de dentro do assistente.',
   '- Site no ar: guard_scan_site, depois guard_get_scan_status a cada 15 s, depois guard_get_scan_results. Leia verdict antes da nota e repasse verdict_note. Se o status vier failed, ele já traz o motivo e o próximo passo. A análise entra em Scan no Guard: mande o link.',
   '- Conta do Guard: finalidades (guard_*_purpose) e documentos (guard_*_document*). Tudo vira rascunho; quem publica é a pessoa, na tela do Guard, pelo link que a ferramenta devolve.',
-  '- Automações do Studio (leitura): guard_search_steps, escreva no formato simples, guard_check_automation; guard_list_automations e guard_get_automation mostram as existentes. Não publicam, ativam nem executam.',
+  '- Automações do Studio: guard_search_steps, escreva no formato simples, guard_check_automation, depois guard_propose_automation; guard_list_automations e guard_get_automation mostram as existentes. A proposta fica pendente: a pessoa aceita no Guard e a automação nasce desligada. O agente não publica, ativa nem executa.',
   '- Conceito ou artigo da LGPD: guard_explain. Não invente artigo, resolução nem prazo.',
 ].join('\n');
 

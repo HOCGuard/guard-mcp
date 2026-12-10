@@ -171,7 +171,7 @@ test('guard_login pede por padrão os scopes de finalidade', async () => {
   const { tools } = await c.listTools();
   const login = tools.find((t) => t.name === 'guard_login')!;
   const scope = (login.inputSchema.properties as Record<string, { default?: string }>)['scope']!;
-  assert.equal(scope.default, 'scan generate read:gcc.purposes:tenant write:gcc.purposes:tenant read:gcc.policy:tenant write:gcc.policy:tenant read:gcc.audit:tenant write:gcc.audit:tenant read:workflow:tenant');
+  assert.equal(scope.default, 'scan generate read:gcc.purposes:tenant write:gcc.purposes:tenant read:gcc.policy:tenant write:gcc.policy:tenant read:gcc.audit:tenant write:gcc.audit:tenant read:workflow:tenant propose:workflow:tenant');
   await c.close();
 });
 
