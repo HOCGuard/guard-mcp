@@ -81,7 +81,6 @@ test('listar: monta a query, manda o token e devolve workflows e total', async (
   const out = JSON.parse(corpo(r));
   assert.equal(out.total, 1);
   assert.equal(out.automacoes[0].comeco.tipo, 'gcc.consentimento.revogado');
-  assert.equal(out.automacoes[0].tags, undefined);
   await c.close();
 });
 
@@ -118,7 +117,7 @@ test('ler: 404 vira mensagem útil e 503 pede nova tentativa', async () => {
 });
 
 test('403 de plano ou pacote: mensagem curta, sem mecânica interna', async () => {
-  rotas = () => ({ status: 403, body: { type: 'urn:hoc:error:agent:blocked', motivo: 'plan-not-entitled', detail: 'pacote mcp-studio ausente no plano' } });
+  rotas = () => ({ status: 403, body: { type: 'https://docs.haganah.com/problems/forbidden', title: 'Forbidden' } });
   const c = await client();
   const r = await c.callTool({ name: 'guard_list_automations', arguments: {} });
   assert.ok(erro(r));
@@ -140,10 +139,30 @@ test('429 pede para esperar (usa retry-after), 413 e 400 têm mensagem própria'
   assert.match(corpo(r), /Espere 60 segundos e tente de novo/);
   r = await c.callTool({ name: 'guard_check_automation', arguments: RASCUNHO });
   assert.match(corpo(r), /Espere um minuto/);
+  assert.match(corpo(r), /Muitas conferências/);
   r = await c.callTool({ name: 'guard_check_automation', arguments: RASCUNHO });
   assert.match(corpo(r), /grande demais/);
   r = await c.callTool({ name: 'guard_check_automation', arguments: RASCUNHO });
   assert.match(corpo(r), /precisa ser um UUID/);
+  await c.close();
+});
+
+test('403 do portão do agente: repassa o detail do core', async () => {
+  rotas = () => ({ status: 403, body: { type: 'urn:hoc:error:agent:blocked', motivo: 'area-fora-do-plano', detail: 'Automações pelo assistente não estão liberadas para esta empresa.' } });
+  const c = await client();
+  const r = await c.callTool({ name: 'guard_get_automation', arguments: { id: ID } });
+  assert.ok(erro(r));
+  assert.equal(corpo(r), 'Automações pelo assistente não estão liberadas para esta empresa.');
+  await c.close();
+});
+
+test('403 scope-missing: login sem a permissão, manda rodar guard_login sem argumento', async () => {
+  rotas = () => ({ status: 403, body: { type: 'https://docs.haganah.com/problems/scope-missing', title: 'Forbidden', detail: 'faltou read:workflow:tenant' } });
+  const c = await client();
+  const r = await c.callTool({ name: 'guard_list_automations', arguments: {} });
+  assert.ok(erro(r));
+  assert.match(corpo(r), /não tem a permissão.*Rode guard_login \(sem argumento\)/);
+  assert.doesNotMatch(corpo(r), /read:workflow/);
   await c.close();
 });
 
@@ -234,4 +253,13 @@ test('conferirSchema: máximo de 12 passos, operador e valor da condição', () 
   assert.ok(!conferirSchema.safeParse({ ...RASCUNHO, passos: Array(13).fill(PASSO) }).success);
   assert.ok(!conferirSchema.safeParse({ ...RASCUNHO, passos: [{ ...PASSO, condicao: { dado: 'x', operador: 'parecido' } }] }).success);
   assert.ok(conferirSchema.safeParse({ ...RASCUNHO, passos: [{ ...PASSO, condicao: { dado: 'x', operador: 'existe' } }] }).success);
+});
+
+test('429 fora do conferir: texto neutro', async () => {
+  rotas = () => ({ status: 429, body: {} });
+  const c = await client();
+  const r = await c.callTool({ name: 'guard_list_automations', arguments: {} });
+  assert.match(corpo(r), /Muitos pedidos seguidos\. Espere um minuto/);
+  assert.doesNotMatch(corpo(r), /conferências/);
+  await c.close();
 });

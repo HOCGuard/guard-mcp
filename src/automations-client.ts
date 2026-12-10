@@ -9,7 +9,7 @@ import { createTokenProvider, type TokenProvider } from './auth/session.ts';
 
 export const AUTOMATIONS_READ_SCOPE = 'read:workflow:tenant';
 
-const LOGIN = `Rode guard_login com a permissão "${AUTOMATIONS_READ_SCOPE}", autorize no navegador e conclua com guard_login_check.`;
+const LOGIN = 'Rode guard_login (sem argumento), autorize no navegador e conclua com guard_login_check.';
 const NAO_LIBERADO = 'Automações pelo assistente não estão liberadas para esta empresa.';
 
 export const OPERADORES = ['igual', 'diferente', 'contem', 'nao_contem', 'maior', 'menor', 'existe', 'nao_existe'] as const;
@@ -102,7 +102,7 @@ export class AutomationsClient {
       }
     }
     const text = await response.text();
-    if (!response.ok) throw erroHttp(response.status, text, this.#login, response.headers.get('retry-after'));
+    if (!response.ok) throw erroHttp(response.status, text, this.#login, response.headers.get('retry-after'), path.includes('/agente/conferir'));
     const parsed = text ? (JSON.parse(text) as { data?: T }) : {};
     return (parsed.data ?? parsed) as T;
   }
@@ -134,21 +134,24 @@ export class AutomationsClient {
   }
 }
 
-function erroHttp(status: number, body: string, login: string, retryAfter?: string | null): AutomationsError {
+function erroHttp(status: number, body: string, login: string, retryAfter?: string | null, conferir = false): AutomationsError {
   let p: { type?: string; detail?: string; title?: string; motivo?: string } = {};
   try {
     p = JSON.parse(body) as typeof p;
   } catch {
     // corpo não JSON: fica só o status
   }
-  const code = p.type?.split(':').pop();
+  const code = p.type?.split(/[:/]/).pop();
   if (status === 401) return new AutomationsError(`Seu login do Guard expirou ou foi revogado. ${login}`, status, code);
-  // 403 de plano/pacote ou de portão do agente: mensagem curta, sem mecânica interna.
-  if (status === 403) return new AutomationsError(code === 'insufficient-scope' || p.motivo === 'insufficient-scope' ? `Seu login não permite consultar automações. ${login}` : NAO_LIBERADO, status, code ?? p.motivo);
+  if (p.type === 'urn:hoc:error:agent:blocked') return new AutomationsError(p.detail ?? NAO_LIBERADO, status, p.motivo);
+  if (status === 403 && code === 'scope-missing') return new AutomationsError(`Seu login não tem a permissão para consultar automações. ${login}`, status, code);
+  // Demais 403 (plano, pacote): mensagem curta, sem mecânica interna.
+  if (status === 403) return new AutomationsError(NAO_LIBERADO, status, code ?? p.motivo);
   if (status === 404) return new AutomationsError('Automação não encontrada nesta empresa. Confira o id com guard_list_automations.', status, code);
   if (status === 429) {
     const seg = Number(retryAfter);
-    return new AutomationsError(`Muitas conferências seguidas. Espere ${Number.isFinite(seg) && seg > 0 ? `${Math.ceil(seg)} segundos` : 'um minuto'} e tente de novo.`, status, code);
+    const espera = Number.isFinite(seg) && seg > 0 ? `${Math.ceil(seg)} segundos` : 'um minuto';
+    return new AutomationsError(`${conferir ? 'Muitas conferências seguidas' : 'Muitos pedidos seguidos'}. Espere ${espera} e tente de novo.`, status, code);
   }
   if (status === 413) return new AutomationsError('O rascunho é grande demais. Reduza o texto dos passos e confira de novo.', status, code);
   if (status === 400) return new AutomationsError(p.detail ?? 'O Guard não aceitou o pedido. Confira os dados enviados.', status, code);

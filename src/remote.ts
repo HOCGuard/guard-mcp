@@ -72,7 +72,7 @@ function insufficientScope(response: Response, body: string): boolean {
   try {
     const p = JSON.parse(body) as { type?: unknown; motivo?: unknown; error?: unknown };
     return (
-      (typeof p.type === 'string' && p.type.endsWith(':insufficient-scope')) ||
+      (typeof p.type === 'string' && (p.type.endsWith(':insufficient-scope') || p.type.endsWith('/scope-missing') || p.type.endsWith(':scope-missing'))) ||
       p.motivo === 'insufficient-scope' ||
       p.error === 'insufficient_scope'
     );
