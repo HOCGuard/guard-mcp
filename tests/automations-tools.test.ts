@@ -48,7 +48,7 @@ after(async () => {
 beforeEach(async () => {
   chamadas = [];
   rotas = () => undefined;
-  await writeFile(credPath, JSON.stringify({ access_token: 'jwt-auto', expires_at: Date.now() + 3_600_000, scope: 'read:workflow:tenant' }));
+  await writeFile(credPath, JSON.stringify({ access_token: 'jwt-auto', expires_at: Date.now() + 3_600_000, scope: 'read:workflow:tenant propose:workflow:tenant' }));
 });
 
 async function client() {
@@ -261,5 +261,112 @@ test('429 fora do conferir: texto neutro', async () => {
   const r = await c.callTool({ name: 'guard_list_automations', arguments: {} });
   assert.match(corpo(r), /Muitos pedidos seguidos\. Espere um minuto/);
   assert.doesNotMatch(corpo(r), /conferências/);
+  await c.close();
+});
+
+const PROPOSTA = {
+  id: ID,
+  nome: 'Avisar DPO',
+  situacao: 'pendente',
+  automacao_id: null,
+  criada_em: '2026-12-10T10:00:00.000Z',
+  expira_em: '2026-12-17T10:00:00.000Z',
+  decidida_em: null,
+  automacao_resultado_id: null,
+  link: `/privacidade/propostas-agentes?id=${ID}`,
+  pendencias: ['Escolher a conta do Slack'],
+  saidas: [{ passo: 'Avisar', para: 'slack', destino: '#dpo' }],
+};
+
+test('propor ok: POST no core, link absoluto, texto de pendente e desligada, saídas e pendências', async () => {
+  rotas = () => ({ status: 201, body: { data: PROPOSTA } });
+  const c = await client();
+  const r = await c.callTool({ name: 'guard_propose_automation', arguments: { ...RASCUNHO, automacao_id: ID } });
+  assert.ok(!erro(r));
+  assert.equal(chamadas[0]!.method, 'POST');
+  assert.equal(chamadas[0]!.url, '/api/v1/workflows/agente/propostas');
+  assert.equal(chamadas[0]!.auth, 'Bearer jwt-auto');
+  assert.deepEqual(chamadas[0]!.body, { ...RASCUNHO, automacao_id: ID });
+  const out = JSON.parse(corpo(r));
+  assert.equal(out.link, `${base}/privacidade/propostas-agentes?id=${ID}`);
+  assert.equal(out.situacao, 'pendente');
+  assert.match(out.aviso, /PENDENTE: nada foi criado nem ligado/);
+  assert.match(out.aviso, /DESLIGADA/);
+  assert.deepEqual(out.pendencias, ['Escolher a conta do Slack']);
+  assert.equal(out.saidas.length, 1);
+  await c.close();
+});
+
+test('propor com problemas: mostra os problemas para corrigir', async () => {
+  rotas = () => ({ status: 400, body: { type: 'https://docs.haganah.com/problems/automacao-invalida', code: 'automacao-invalida', detail: 'A automação tem problemas. Corrija e mande de novo.', problemas: ['Passo 1: tipo desconhecido'] } });
+  const c = await client();
+  const r = await c.callTool({ name: 'guard_propose_automation', arguments: RASCUNHO });
+  assert.ok(erro(r));
+  assert.match(corpo(r), /- Passo 1: tipo desconhecido/);
+  assert.match(corpo(r), /guard_check_automation/);
+  await c.close();
+});
+
+test('propor mudança em automação avançada: manda propor uma nova', async () => {
+  rotas = () => ({ status: 400, body: { type: 'https://docs.haganah.com/problems/automacao-avancada', code: 'automacao-avancada', detail: 'x' } });
+  const c = await client();
+  const r = await c.callTool({ name: 'guard_propose_automation', arguments: { ...RASCUNHO, automacao_id: ID } });
+  assert.ok(erro(r));
+  assert.match(corpo(r), /avançada.*Proponha uma automação nova/);
+  await c.close();
+});
+
+test('propor: 404 do alvo, 429 limite-propostas, 403 scope-missing', async () => {
+  const c = await client();
+  rotas = () => ({ status: 404, body: { code: 'workflow-nao-encontrado' } });
+  assert.match(corpo(await c.callTool({ name: 'guard_propose_automation', arguments: { ...RASCUNHO, automacao_id: ID } })), /não encontrada/);
+  rotas = () => ({ status: 429, body: { type: 'https://docs.haganah.com/problems/limite-propostas', code: 'limite-propostas' } });
+  assert.match(corpo(await c.callTool({ name: 'guard_propose_automation', arguments: RASCUNHO })), /propostas pendentes demais/);
+  rotas = () => ({ status: 403, body: { type: 'https://docs.haganah.com/problems/scope-missing', title: 'Forbidden' } });
+  const r = await c.callTool({ name: 'guard_propose_automation', arguments: RASCUNHO });
+  assert.match(corpo(r), /não tem a permissão.*guard_login/);
+  assert.doesNotMatch(corpo(r), /propose:workflow/);
+  await c.close();
+});
+
+test('propor sem a permissão no login guardado: nem chama o core', async () => {
+  await writeFile(credPath, JSON.stringify({ access_token: 'jwt-auto', expires_at: Date.now() + 3_600_000, scope: 'read:workflow:tenant' }));
+  const c = await client();
+  const r = await c.callTool({ name: 'guard_propose_automation', arguments: RASCUNHO });
+  assert.ok(erro(r));
+  assert.match(corpo(r), /não permite propor/);
+  assert.equal(chamadas.length, 0);
+  await c.close();
+});
+
+test('listar propostas: GET, links absolutos', async () => {
+  rotas = () => ({ status: 200, body: { data: { propostas: [PROPOSTA], total: 1 } } });
+  const c = await client();
+  const out = JSON.parse(corpo(await c.callTool({ name: 'guard_list_automation_proposals', arguments: {} })));
+  assert.equal(chamadas[0]!.method, 'GET');
+  assert.equal(chamadas[0]!.url, '/api/v1/workflows/agente/propostas');
+  assert.equal(out.total, 1);
+  assert.equal(out.propostas[0].link, `${base}/privacidade/propostas-agentes?id=${ID}`);
+  await c.close();
+});
+
+test('desistir: POST no id, 409 já decidida e 410 vencida', async () => {
+  rotas = () => ({ status: 200, body: { data: { ...PROPOSTA, situacao: 'desistida' } } });
+  const c = await client();
+  const r = await c.callTool({ name: 'guard_cancel_automation_proposal', arguments: { id: ID } });
+  assert.ok(!erro(r));
+  assert.equal(chamadas[0]!.method, 'POST');
+  assert.equal(chamadas[0]!.url, `/api/v1/workflows/agente/propostas/${ID}/desistir`);
+  assert.equal(JSON.parse(corpo(r)).situacao, 'desistida');
+  rotas = () => ({ status: 409, body: { code: 'proposta-ja-decidida' } });
+  const r409 = await c.callTool({ name: 'guard_cancel_automation_proposal', arguments: { id: ID } });
+  assert.ok(erro(r409));
+  assert.match(corpo(r409), /já foi decidida/);
+  rotas = () => ({ status: 410, body: { code: 'proposta-expirada' } });
+  assert.match(corpo(await c.callTool({ name: 'guard_cancel_automation_proposal', arguments: { id: ID } })), /passou do prazo/);
+  rotas = () => ({ status: 404, body: {} });
+  assert.match(corpo(await c.callTool({ name: 'guard_cancel_automation_proposal', arguments: { id: ID } })), /Proposta ou automação não encontrada/);
+  const inval = await c.callTool({ name: 'guard_cancel_automation_proposal', arguments: { id: 'x' } }).catch(() => ({ isError: true }));
+  assert.ok(erro(inval));
   await c.close();
 });

@@ -230,7 +230,7 @@ test('guard_login: pede os nomes canônicos de primeira', async () => {
   await c.callTool({ name: 'guard_login', arguments: {} });
   const pedidos = chamadas.filter((x) => x.url === '/oauth/device/code').map((x) => new URLSearchParams(x.body).get('scope'));
   assert.equal(pedidos.length, 1);
-  assert.equal(pedidos[0], 'scan generate read:gcc.purposes:tenant write:gcc.purposes:tenant read:gcc.policy:tenant write:gcc.policy:tenant read:gcc.audit:tenant write:gcc.audit:tenant read:workflow:tenant');
+  assert.equal(pedidos[0], 'scan generate read:gcc.purposes:tenant write:gcc.purposes:tenant read:gcc.policy:tenant write:gcc.policy:tenant read:gcc.audit:tenant write:gcc.audit:tenant read:workflow:tenant propose:workflow:tenant');
   await c.close();
 });
 

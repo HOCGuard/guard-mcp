@@ -151,6 +151,9 @@ Verifique se o banner do meu site realmente bloqueia os rastreadores.
 | `guard_get_automation` | Lê uma automação no formato simples (quando, passos, condições), sem segredos, com os avisos |
 | `guard_search_steps` | Busca os passos que podem ser usados numa automação |
 | `guard_check_automation` | Confere um rascunho no formato simples e mostra o que sai do Guard e para onde. Nada é gravado |
+| `guard_propose_automation` | Propõe uma automação nova (ou uma mudança, com `automacao_id`) para uma pessoa revisar no Guard. Fica pendente: não cria, liga nem executa nada |
+| `guard_list_automation_proposals` | Lista as propostas feitas nesta sessão, com a situação e o link de cada uma |
+| `guard_cancel_automation_proposal` | Desiste de uma proposta pendente desta sessão |
 
 A varredura é demorada, então o ciclo tem três passos em vez de uma chamada que expira. O resultado
 traz só o que precisa de atenção; passe `include_passed` para ver também o que está correto.
@@ -174,11 +177,19 @@ direitos ficam na tela.
 
 ## Automações (Studio)
 
-Só leitura e conferência: o agente não publica, ativa nem executa automações. Fluxo:
-`guard_search_steps` (passos disponíveis), escrever o rascunho no formato simples (`nome`, `quando`,
-`passos`) e `guard_check_automation`. Com problemas, o agente corrige e confere de novo; com ok,
-mostra as pendências e o que sai do Guard e para onde. Precisa da permissão `read:workflow:tenant` (já pedida por `guard_login`) e
-de automações liberadas para a empresa.
+O agente nunca publica, ativa nem executa automações. Fluxo:
+
+1. `guard_search_steps`: os passos disponíveis;
+2. escrever o rascunho no formato simples (`nome`, `quando`, `passos`);
+3. `guard_check_automation`: conferir. Com problemas, corrige e confere de novo; com ok, mostra as
+   pendências e o que sai do Guard e para onde;
+4. `guard_propose_automation`: a proposta fica pendente e devolve o link. A pessoa revisa no Guard
+   e, se aceitar, a automação nasce **desligada**. Ligar continua sendo com ela.
+
+Precisa das permissões `read:workflow:tenant` e `propose:workflow:tenant` (já pedidas por
+`guard_login`; quem entrou antes roda `guard_login` de novo) e de automações liberadas para a empresa.
+
+> Publicar esta versão só depois que a migration 281 do hoc-core estiver em produção.
 
 ## Finalidades
 

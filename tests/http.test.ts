@@ -223,6 +223,8 @@ test('remoto: as 4 ferramentas de automações usam o Bearer, só falam com o co
   const novas = ['guard_list_automations', 'guard_get_automation', 'guard_search_steps', 'guard_check_automation'];
   for (const n of novas) assert.deepEqual(REMOTE_TOOL_SCOPES[n], ['read:workflow:tenant'], n);
   assert.ok(REMOTE_SCOPES.includes('read:workflow:tenant'));
+  for (const n of ['guard_propose_automation', 'guard_list_automation_proposals', 'guard_cancel_automation_proposal']) assert.deepEqual(REMOTE_TOOL_SCOPES[n], ['propose:workflow:tenant'], n);
+  assert.ok(REMOTE_SCOPES.includes('propose:workflow:tenant'));
   const tok = jwt('tok-auto');
   const { c } = await cliente(tok);
   const { tools } = await c.listTools();
@@ -241,6 +243,12 @@ test('remoto: as 4 ferramentas de automações usam o Bearer, só falam com o co
   assert.match(ultima.www ?? '', /error="insufficient_scope"/);
   assert.match(ultima.www ?? '', /scope="[^"]*read:workflow:tenant/);
   await c2.close().catch(() => {});
+  // Propor: o desafio de step-up pede propose:workflow:tenant.
+  const { c: c3, ultima: ultima3 } = await cliente(jwt('tok-auto3'));
+  await assert.rejects(c3.callTool({ name: 'guard_propose_automation', arguments: { nome: 'A', quando: { tipo: 'x' }, passos: [{ tipo: 'y' }] } }));
+  assert.equal(ultima3.status, 403);
+  assert.match(ultima3.www ?? '', /scope="[^"]*propose:workflow:tenant/);
+  await c3.close().catch(() => {});
   // Fora do core: nunca sai o Bearer.
   const f = coreOnlyFetch('https://core.exemplo', {}, (async () => new Response('{}')) as typeof fetch);
   await assert.rejects(f('https://outro.exemplo/api/v1/workflows', { headers: { authorization: 'Bearer x' } }), CoreOnlyError);
