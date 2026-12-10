@@ -102,7 +102,7 @@ export class AutomationsClient {
       }
     }
     const text = await response.text();
-    if (!response.ok) throw erroHttp(response.status, text, this.#login);
+    if (!response.ok) throw erroHttp(response.status, text, this.#login, response.headers.get('retry-after'));
     const parsed = text ? (JSON.parse(text) as { data?: T }) : {};
     return (parsed.data ?? parsed) as T;
   }
@@ -134,7 +134,7 @@ export class AutomationsClient {
   }
 }
 
-function erroHttp(status: number, body: string, login: string): AutomationsError {
+function erroHttp(status: number, body: string, login: string, retryAfter?: string | null): AutomationsError {
   let p: { type?: string; detail?: string; title?: string; motivo?: string } = {};
   try {
     p = JSON.parse(body) as typeof p;
@@ -146,6 +146,12 @@ function erroHttp(status: number, body: string, login: string): AutomationsError
   // 403 de plano/pacote ou de portão do agente: mensagem curta, sem mecânica interna.
   if (status === 403) return new AutomationsError(code === 'insufficient-scope' || p.motivo === 'insufficient-scope' ? `Seu login não permite consultar automações. ${login}` : NAO_LIBERADO, status, code ?? p.motivo);
   if (status === 404) return new AutomationsError('Automação não encontrada nesta empresa. Confira o id com guard_list_automations.', status, code);
+  if (status === 429) {
+    const seg = Number(retryAfter);
+    return new AutomationsError(`Muitas conferências seguidas. Espere ${Number.isFinite(seg) && seg > 0 ? `${Math.ceil(seg)} segundos` : 'um minuto'} e tente de novo.`, status, code);
+  }
+  if (status === 413) return new AutomationsError('O rascunho é grande demais. Reduza o texto dos passos e confira de novo.', status, code);
+  if (status === 400) return new AutomationsError(p.detail ?? 'O Guard não aceitou o pedido. Confira os dados enviados.', status, code);
   if (status === 503) return new AutomationsError('Automações estão indisponíveis agora. Tente de novo em instantes.', status, code);
   return new AutomationsError(p.detail ?? p.title ?? `O Guard respondeu ${status}.`, status, code);
 }

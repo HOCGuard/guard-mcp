@@ -123,7 +123,7 @@ async function client(scope: string | null) {
   return c;
 }
 
-const COM_GCC = 'scan generate read:gcc.audit:tenant write:gcc.audit:tenant';
+const COM_GCC = 'scan generate read:gcc.audit:tenant write:gcc.audit:tenant read:workflow:tenant';
 const COM_GCC_ANTIGO = 'scan generate gcc:audit:read gcc:audit:write';
 function json(r: unknown) {
   return JSON.parse((r as { content: { text: string }[] }).content[0]!.text);
@@ -230,7 +230,7 @@ test('guard_login: pede os nomes canônicos de primeira', async () => {
   await c.callTool({ name: 'guard_login', arguments: {} });
   const pedidos = chamadas.filter((x) => x.url === '/oauth/device/code').map((x) => new URLSearchParams(x.body).get('scope'));
   assert.equal(pedidos.length, 1);
-  assert.equal(pedidos[0], 'scan generate read:gcc.purposes:tenant write:gcc.purposes:tenant read:gcc.policy:tenant write:gcc.policy:tenant read:gcc.audit:tenant write:gcc.audit:tenant');
+  assert.equal(pedidos[0], 'scan generate read:gcc.purposes:tenant write:gcc.purposes:tenant read:gcc.policy:tenant write:gcc.policy:tenant read:gcc.audit:tenant write:gcc.audit:tenant read:workflow:tenant');
   await c.close();
 });
 

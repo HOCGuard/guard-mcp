@@ -10,7 +10,7 @@ import { createServer } from '../src/server.ts';
 import { conferirSchema } from '../src/tools/automations.ts';
 
 type Chamada = { method: string; url: string; auth: string | undefined; body: any };
-type Rota = (c: Chamada) => { status: number; body?: unknown } | undefined;
+type Rota = (c: Chamada) => { status: number; body?: unknown; headers?: Record<string, string> } | undefined;
 
 let http: Server;
 let base: string;
@@ -28,6 +28,7 @@ before(async () => {
       chamadas.push(chamada);
       const r = rotas(chamada) ?? { status: 404, body: { detail: 'rota não mockada' } };
       res.setHeader('content-type', 'application/json');
+      for (const [k, v] of Object.entries(r.headers ?? {})) res.setHeader(k, v);
       res.writeHead(r.status);
       res.end(r.body === undefined ? '' : JSON.stringify(r.body));
     });
@@ -65,7 +66,7 @@ const PASSO = { tipo: 'enviar_email', campos: { para: 'a@b.com' } };
 const RASCUNHO = { nome: 'Avisar DPO', quando: { tipo: 'consentimento_revogado' }, passos: [PASSO] };
 
 test('listar: monta a query, manda o token e devolve workflows e total', async () => {
-  rotas = () => ({ status: 200, body: { data: { workflows: [{ id: ID, nome: 'A', comeco: 'x' }], total: 1 } } });
+  rotas = () => ({ status: 200, body: { data: { workflows: [{ cod_workflow: ID, nome: 'A', ativo: true, comeco: { tipo: 'gcc.consentimento.revogado', nome: 'Consentimento revogado' } }], total: 1 } } });
   const c = await client();
   const r = await c.callTool({ name: 'guard_list_automations', arguments: { nome: 'avis o', ativo: true, page: 2, limit: 10 } });
   assert.ok(!erro(r));
@@ -79,7 +80,8 @@ test('listar: monta a query, manda o token e devolve workflows e total', async (
   assert.equal(chamadas[0]!.auth, 'Bearer jwt-auto');
   const out = JSON.parse(corpo(r));
   assert.equal(out.total, 1);
-  assert.equal(out.automacoes[0].comeco, 'x');
+  assert.equal(out.automacoes[0].comeco.tipo, 'gcc.consentimento.revogado');
+  assert.equal(out.automacoes[0].tags, undefined);
   await c.close();
 });
 
@@ -92,7 +94,7 @@ test('listar sem filtro: sem query', async () => {
 });
 
 test('ler: chama /simples e repassa os avisos', async () => {
-  rotas = () => ({ status: 200, body: { data: { formato: 'simples', automacao: { nome: 'A' }, avisos: ['Tem um passo que o formato simples não mostra.'] } } });
+  rotas = () => ({ status: 200, body: { data: { cod_workflow: ID, nome: 'A', ativo: true, nr_versao_atual: 3, comeco: { tipo: 'x', nome: 'X' }, formato: 'simples', automacao: { nome: 'A', quando: { tipo: 'x' }, passos: [] }, avisos: ['Tem um passo que o formato simples não mostra.'] } } });
   const c = await client();
   const r = await c.callTool({ name: 'guard_get_automation', arguments: { id: ID } });
   assert.equal(chamadas[0]!.url, `/api/v1/workflows/${ID}/simples`);
@@ -124,20 +126,43 @@ test('403 de plano ou pacote: mensagem curta, sem mecânica interna', async () =
   await c.close();
 });
 
+test('429 pede para esperar (usa retry-after), 413 e 400 têm mensagem própria', async () => {
+  const c = await client();
+  const respostas = [
+    { status: 429, headers: { 'retry-after': '60' }, body: {} },
+    { status: 429, body: {} },
+    { status: 413, body: {} },
+    { status: 400, body: { title: 'Bad Request', detail: 'O id da automação precisa ser um UUID.' } },
+  ];
+  rotas = () => respostas[chamadas.length - 1];
+  let r = await c.callTool({ name: 'guard_check_automation', arguments: RASCUNHO });
+  assert.ok(erro(r));
+  assert.match(corpo(r), /Espere 60 segundos e tente de novo/);
+  r = await c.callTool({ name: 'guard_check_automation', arguments: RASCUNHO });
+  assert.match(corpo(r), /Espere um minuto/);
+  r = await c.callTool({ name: 'guard_check_automation', arguments: RASCUNHO });
+  assert.match(corpo(r), /grande demais/);
+  r = await c.callTool({ name: 'guard_check_automation', arguments: RASCUNHO });
+  assert.match(corpo(r), /precisa ser um UUID/);
+  await c.close();
+});
+
 test('buscar passos: query com busca e papel', async () => {
-  rotas = () => ({ status: 200, body: { data: { passos: [{ tipo: 'enviar_email' }] } } });
+  rotas = () => ({ status: 200, body: { data: { passos: [{ tipo: 'enviar_email', papel: 'passo', nome: 'Enviar e-mail', paraQue: 'Avisa alguém', campos: [] }], total: 1 } } });
   const c = await client();
   const r = await c.callTool({ name: 'guard_search_steps', arguments: { busca: 'e-mail', papel: 'passo' } });
   const u = new URL(chamadas[0]!.url, 'http://x');
   assert.equal(u.pathname, '/api/v1/workflows/agente/passos');
   assert.equal(u.searchParams.get('busca'), 'e-mail');
   assert.equal(u.searchParams.get('papel'), 'passo');
-  assert.deepEqual(JSON.parse(corpo(r)), { passos: [{ tipo: 'enviar_email' }] });
+  const ps = JSON.parse(corpo(r));
+  assert.equal(ps.total, 1);
+  assert.equal(ps.passos[0].tipo, 'enviar_email');
   await c.close();
 });
 
 test('conferir ok: POST com o rascunho, mostra pendências e saídas, diz que nada foi gravado', async () => {
-  rotas = () => ({ status: 200, body: { data: { ok: true, pendencias: ['Falta o destinatário'], saidas: [{ para: 'e-mail', descricao: 'a@b.com' }] } } });
+  rotas = () => ({ status: 200, body: { data: { ok: true, pendencias: ['Falta o destinatário'], saidas: [{ passo: 'Avisar', para: 'e-mail', destino: 'a@b.com' }] } } });
   const c = await client();
   const r = await c.callTool({ name: 'guard_check_automation', arguments: RASCUNHO });
   assert.equal(chamadas[0]!.method, 'POST');

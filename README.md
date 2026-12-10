@@ -177,7 +177,7 @@ direitos ficam na tela.
 Só leitura e conferência: o agente não publica, ativa nem executa automações. Fluxo:
 `guard_search_steps` (passos disponíveis), escrever o rascunho no formato simples (`nome`, `quando`,
 `passos`) e `guard_check_automation`. Com problemas, o agente corrige e confere de novo; com ok,
-mostra as pendências e o que sai do Guard e para onde. Precisa da permissão `read:workflow:tenant` e
+mostra as pendências e o que sai do Guard e para onde. Precisa da permissão `read:workflow:tenant` (já pedida por `guard_login`) e
 de automações liberadas para a empresa.
 
 ## Finalidades
