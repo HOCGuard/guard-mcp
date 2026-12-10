@@ -13,6 +13,7 @@ import { registerBannerTools } from './tools/banner.ts';
 import { registerAuthTools } from './tools/auth.ts';
 import { registerPurposeTools } from './tools/purposes.ts';
 import { registerDocumentTools } from './tools/documents.ts';
+import { registerAutomationTools } from './tools/automations.ts';
 
 export const SERVER_NAME = 'hoc-guard';
 // src/ e dist/ ficam um nível abaixo da raiz do pacote.
@@ -25,6 +26,7 @@ export const SERVER_INSTRUCTIONS = [
   '- Site no ar: guard_scan_site, depois guard_get_scan_status a cada 15 s, depois guard_get_scan_results. Leia verdict antes da nota e repasse verdict_note. Se o status vier failed, ele já traz o motivo e o próximo passo. Com login, a análise entra em Scan no Guard: mande o link.',
   '- Projeto local: guard_check_compliance ou guard_make_compliant para banner e consentimento; guard_generate_cookie_banner ou guard_create_banner para instalar o banner. O código não sai da máquina.',
   '- Conta do Guard (exige guard_login e guard_login_check): finalidades (guard_*_purpose) e documentos (guard_*_document*). Tudo vira rascunho; quem publica é a pessoa, na tela do Guard, pelo link que a ferramenta devolve.',
+  '- Automações do Studio (leitura): guard_search_steps, escreva no formato simples, guard_check_automation; guard_list_automations e guard_get_automation mostram as existentes. Não publicam, ativam nem executam.',
   '- Conceito ou artigo da LGPD: guard_explain. Não invente artigo, resolução nem prazo.',
 ].join('\n');
 
@@ -48,6 +50,7 @@ export function createServer(config: Config = loadConfig()): McpServer {
   registerBannerTools(server, { apiOrigin: new URL(config.sdkUrl).origin, homeDir: config.homeDir ?? telemetryHome(), version: SERVER_VERSION });
   registerPurposeTools(server, config, tokens);
   registerDocumentTools(server, config, tokens);
+  registerAutomationTools(server, config, tokens);
   registerPrompts(server);
   return server;
 }

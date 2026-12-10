@@ -219,6 +219,33 @@ test('core recusa por escopo (403): resposta HTTP 403 insufficient_scope com o e
   await c.close().catch(() => {});
 });
 
+test('remoto: as 4 ferramentas de automações usam o Bearer, só falam com o core e o 403 scope-missing vira desafio', async () => {
+  const novas = ['guard_list_automations', 'guard_get_automation', 'guard_search_steps', 'guard_check_automation'];
+  for (const n of novas) assert.deepEqual(REMOTE_TOOL_SCOPES[n], ['read:workflow:tenant'], n);
+  assert.ok(REMOTE_SCOPES.includes('read:workflow:tenant'));
+  const tok = jwt('tok-auto');
+  const { c } = await cliente(tok);
+  const { tools } = await c.listTools();
+  for (const n of novas) assert.ok(tools.some((t) => t.name === n), n);
+  rotas = () => ({ status: 200, body: { data: { workflows: [], total: 0 } } });
+  const ok = await c.callTool({ name: 'guard_list_automations', arguments: {} });
+  assert.ok(!(ok as { isError?: boolean }).isError);
+  assert.equal(chamadas.at(-1)!.url, '/api/v1/workflows');
+  assert.equal(chamadas.at(-1)!.auth, `Bearer ${tok}`);
+  await c.close();
+  // scope-missing do core: o servidor devolve 403 insufficient_scope com o escopo da ferramenta.
+  rotas = () => ({ status: 403, body: { type: 'https://docs.haganah.com/problems/scope-missing', title: 'Forbidden' } });
+  const { c: c2, ultima } = await cliente(jwt('tok-auto2'));
+  await assert.rejects(c2.callTool({ name: 'guard_search_steps', arguments: {} }));
+  assert.equal(ultima.status, 403);
+  assert.match(ultima.www ?? '', /error="insufficient_scope"/);
+  assert.match(ultima.www ?? '', /scope="[^"]*read:workflow:tenant/);
+  await c2.close().catch(() => {});
+  // Fora do core: nunca sai o Bearer.
+  const f = coreOnlyFetch('https://core.exemplo', {}, (async () => new Response('{}')) as typeof fetch);
+  await assert.rejects(f('https://outro.exemplo/api/v1/workflows', { headers: { authorization: 'Bearer x' } }), CoreOnlyError);
+});
+
 test('requisições concorrentes não trocam o token', async () => {
   const [tokA, tokB] = [jwt('tok-A'), jwt('tok-B')];
   const nome = (auth: string | undefined) => (auth === `Bearer ${tokA}` ? 'tok-A' : auth === `Bearer ${tokB}` ? 'tok-B' : 'outro');

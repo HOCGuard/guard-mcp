@@ -147,6 +147,10 @@ Verifique se o banner do meu site realmente bloqueia os rastreadores.
 | `guard_get_document` | Lê um documento: seções, revisão atual e os dados da empresa que entram no texto como `{{chave}}` |
 | `guard_write_document_draft` | Escreve o rascunho de um documento no editor do Guard a partir de Markdown (cria ou substitui o texto do rascunho). Não publica |
 | `guard_check_document` | Diz o que ainda falta para publicar (o mesmo checklist da tela) |
+| `guard_list_automations` | Lista as automações da empresa no Studio, com filtro por nome e por ativa ou inativa |
+| `guard_get_automation` | Lê uma automação no formato simples (quando, passos, condições), sem segredos, com os avisos |
+| `guard_search_steps` | Busca os passos que podem ser usados numa automação |
+| `guard_check_automation` | Confere um rascunho no formato simples e mostra o que sai do Guard e para onde. Nada é gravado |
 
 A varredura é demorada, então o ciclo tem três passos em vez de uma chamada que expira. O resultado
 traz só o que precisa de atenção; passe `include_passed` para ver também o que está correto.
@@ -167,6 +171,14 @@ Lacuna entre colchetes (`[CNPJ da empresa]`) é recusada antes de gravar: o Guar
 Para atualizar um documento existente o agente manda a revisão que leu; se alguém mudou o texto
 depois, o Guard recusa e o agente lê de novo. Publicar, desfazer, centrais, acesso e o canal de
 direitos ficam na tela.
+
+## Automações (Studio)
+
+Só leitura e conferência: o agente não publica, ativa nem executa automações. Fluxo:
+`guard_search_steps` (passos disponíveis), escrever o rascunho no formato simples (`nome`, `quando`,
+`passos`) e `guard_check_automation`. Com problemas, o agente corrige e confere de novo; com ok,
+mostra as pendências e o que sai do Guard e para onde. Precisa da permissão `read:workflow:tenant` (já pedida por `guard_login`) e
+de automações liberadas para a empresa.
 
 ## Finalidades
 
