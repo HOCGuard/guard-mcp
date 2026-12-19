@@ -154,6 +154,9 @@ Verifique se o banner do meu site realmente bloqueia os rastreadores.
 | `guard_propose_automation` | Propõe uma automação nova (ou uma mudança, com `automacao_id`) para uma pessoa revisar no Guard. Fica pendente: não cria, liga nem executa nada |
 | `guard_list_automation_proposals` | Lista as propostas feitas nesta sessão, com a situação e o link de cada uma |
 | `guard_cancel_automation_proposal` | Desiste de uma proposta pendente desta sessão |
+| `guard_search_law` | Busca na biblioteca de leis e normas (LGPD, RGPD, ANPD, NIST, OWASP, CWE, HOC-27001, HOC-27701) por assunto, citação ou ID |
+| `guard_cite_law` | Cita um item pelo ID: citação pronta, texto literal em vigor, vigência, fonte e avisos. ID que não existe volta com sugestões |
+| `guard_law_in_company` | Testes do Scan ligados a um item e o resultado nos sites da empresa (evidência, não prova de cumprimento) |
 
 A varredura é demorada, então o ciclo tem três passos em vez de uma chamada que expira. O resultado
 traz só o que precisa de atenção; passe `include_passed` para ver também o que está correto.
@@ -174,6 +177,19 @@ Lacuna entre colchetes (`[CNPJ da empresa]`) é recusada antes de gravar: o Guar
 Para atualizar um documento existente o agente manda a revisão que leu; se alguém mudou o texto
 depois, o Guard recusa e o agente lê de novo. Publicar, desfazer, centrais, acesso e o canal de
 direitos ficam na tela.
+
+## Biblioteca de leis e normas
+
+Com login, o agente acha e cita leis, normas e controles pelo ID, com o texto conferido do Guard:
+
+1. `guard_search_law`: acha o id (`lgpd:art_46`, `hoc-27001:ctrl_8-24`, `cwe:cwe_319`);
+2. `guard_cite_law`: devolve a citação pronta (`LGPD, art. 46, § 1º`) e o texto literal. O agente
+   cita só isso e repassa os avisos;
+3. `guard_law_in_company`: o que os testes do Scan ligados ao item dizem nos sites da empresa.
+
+Normas HOC (HOC-27001, HOC-27701) são texto do Grupo HOC que segue a numeração da ISO: saem com
+`conferido: false` e nunca viram "conforme a ISO". OWASP vem com a atribuição (o texto não é
+reproduzido) e CWE com a ressalva do MITRE quando houver.
 
 ## Automações (Studio)
 
