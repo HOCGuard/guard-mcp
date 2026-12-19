@@ -8,6 +8,8 @@ import { SERVER_NAME, SERVER_VERSION } from './server.ts';
 import { registerExplainTool } from './tools/advanced.ts';
 import { registerDocumentTools } from './tools/documents.ts';
 import { registerAutomationTools } from './tools/automations.ts';
+import { registerLibraryTools } from './tools/library.ts';
+import { LIBRARY_COMPANY_SCOPE, LIBRARY_READ_SCOPE } from './library-client.ts';
 import { AUTOMATIONS_PROPOSE_SCOPE, AUTOMATIONS_READ_SCOPE } from './automations-client.ts';
 import { registerPurposeTools } from './tools/purposes.ts';
 import { registerScanTools } from './tools/scan.ts';
@@ -39,6 +41,9 @@ export const REMOTE_TOOL_SCOPES: Readonly<Record<string, readonly string[]>> = {
   guard_propose_automation: [AUTOMATIONS_PROPOSE_SCOPE],
   guard_list_automation_proposals: [AUTOMATIONS_PROPOSE_SCOPE],
   guard_cancel_automation_proposal: [AUTOMATIONS_PROPOSE_SCOPE],
+  guard_search_law: [LIBRARY_READ_SCOPE],
+  guard_cite_law: [LIBRARY_READ_SCOPE],
+  guard_law_in_company: [LIBRARY_COMPANY_SCOPE],
   guard_explain: [],
 };
 
@@ -50,7 +55,8 @@ export const REMOTE_INSTRUCTIONS = [
   '- Site no ar: guard_scan_site, depois guard_get_scan_status a cada 15 s, depois guard_get_scan_results. Leia verdict antes da nota e repasse verdict_note. Se o status vier failed, ele já traz o motivo e o próximo passo. A análise entra em Scan no Guard: mande o link.',
   '- Conta do Guard: finalidades (guard_*_purpose) e documentos (guard_*_document*). Tudo vira rascunho; quem publica é a pessoa, na tela do Guard, pelo link que a ferramenta devolve.',
   '- Automações do Studio: guard_search_steps, escreva no formato simples, guard_check_automation, depois guard_propose_automation; guard_list_automations e guard_get_automation mostram as existentes. A proposta fica pendente: a pessoa aceita no Guard e a automação nasce desligada. O agente não publica, ativa nem executa.',
-  '- Conceito ou artigo da LGPD: guard_explain. Não invente artigo, resolução nem prazo.',
+  '- Lei, norma ou controle (LGPD, RGPD, ANPD, NIST, OWASP, CWE, HOC-27001, HOC-27701): guard_search_law acha o id, guard_cite_law devolve a citação pronta e o texto literal (cite só isso e repasse os avisos), guard_law_in_company mostra os testes do Scan ligados ao item nos sites da empresa. Norma HOC nunca vira "conforme a ISO".',
+  '- Achado de conformidade (código do guard_check_compliance): guard_explain. Não invente artigo, resolução nem prazo.',
 ].join('\n');
 
 /** Recusa do Bearer vista nesta requisição; vira 401/403 com WWW-Authenticate. */
@@ -144,5 +150,6 @@ export function createRemoteServer(base: Config, authInfo: AuthInfo | undefined,
   registerPurposeTools(server, config, tokens);
   registerDocumentTools(server, config, tokens);
   registerAutomationTools(server, config, tokens);
+  registerLibraryTools(server, config, tokens);
   return server;
 }
