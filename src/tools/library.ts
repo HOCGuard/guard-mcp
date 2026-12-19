@@ -2,7 +2,7 @@ import * as z from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
 import type { Config } from '../config.ts';
 import type { TokenProvider } from '../auth/session.ts';
-import { CHAVE, ID, LibraryClient, LibraryError, type Item, type Resultado, type ResultadoDaBusca } from '../library-client.ts';
+import { CHAVE, ID, LibraryClient, LibraryError, type Item, type Resultado } from '../library-client.ts';
 
 // Biblioteca de leis e normas (Hguard-3964, Lex F4). O agente busca, cita pelo ID
 // com o texto literal conferido e vê o que os testes do Scan dizem nos sites da
@@ -66,30 +66,28 @@ export function termoDoId(id: string): { chave: string; termo: string } {
 }
 
 /**
- * O ID não está na biblioteca: o que a busca sugere no lugar. Primeiro o mesmo
- * dispositivo pela busca (preferindo a mesma norma); sem nada, a norma, se existe;
- * com a chave errada ("lgdp"), o "você quis dizer" e o mesmo item na norma certa.
+ * O ID não está na biblioteca: o que a busca sugere no lugar, sem trocar de lei
+ * por engano. Ordem: o mesmo dispositivo na mesma norma; a norma, se existe (com
+ * a dica de que não tem esse item); com a chave errada ("lgdp"), o "você quis
+ * dizer" e o mesmo item na norma certa; só no fim, o dispositivo em outras normas.
  */
 export async function sugestoesParaId(client: LibraryClient, id: string) {
   const { chave, termo } = termoDoId(id);
-  const busca = termo.length >= 2 ? await client.search(termo, { limite: 20 }).catch(() => undefined) : undefined;
+  const busca = termo.length >= 2 ? await client.search(termo, { limite: 25 }).catch(() => undefined) : undefined;
   const achados = busca?.resultados ?? [];
   const daNorma = achados.filter((r) => r.norma === chave);
-  const sugestoes = (daNorma.length ? daNorma : achados).slice(0, MAX_SUGESTOES).map(sugestao);
-  if (sugestoes.length) return { sugestoes };
+  if (daNorma.length) return { sugestoes: daNorma.slice(0, MAX_SUGESTOES).map(sugestao) };
 
-  if (CHAVE.test(chave)) {
-    const norma = await client.norma(chave).catch(() => undefined);
-    if (norma) {
-      return {
-        sugestoes: [],
-        norma: { chave: norma.norma.chave, citacao: norma.norma.curto, nome: norma.norma.nome, itens: norma.itens.length },
-        dica: `A norma ${norma.norma.curto} existe, mas não tem esse item. Procure com guard_search_law (ex.: "${norma.norma.curto} art 7" ou um assunto).`,
-      };
-    }
+  const norma = CHAVE.test(chave) ? await client.norma(chave).catch(() => undefined) : undefined;
+  if (norma) {
+    return {
+      sugestoes: [],
+      norma: { chave: norma.norma.chave, citacao: norma.norma.curto, nome: norma.norma.nome, itens: norma.itens.length },
+      dica: `A norma ${norma.norma.curto} existe, mas não tem esse item. Não cite outra lei no lugar: procure com guard_search_law (ex.: "${norma.norma.curto} art 7" ou um assunto).`,
+    };
   }
-  const pelaChave: ResultadoDaBusca | undefined = chave.length >= 3 ? await client.search(chave, { limite: MAX_SUGESTOES }).catch(() => undefined) : undefined;
-  const vqd = pelaChave?.voceQuisDizer;
+
+  const vqd = chave.length >= 3 ? (await client.search(chave, { limite: 1 }).catch(() => undefined))?.voceQuisDizer : undefined;
   if (vqd) {
     const outro = `${vqd.chave}:${id.slice(chave.length + 1)}`;
     const item = ID.test(outro) ? await client.item(outro).catch(() => undefined) : undefined;
@@ -98,7 +96,19 @@ export async function sugestoesParaId(client: LibraryClient, id: string) {
       voce_quis_dizer: { chave: vqd.chave, citacao: vqd.curto, nome: vqd.nome },
     };
   }
-  return { sugestoes: (pelaChave?.resultados ?? []).slice(0, MAX_SUGESTOES).map(sugestao) };
+  return {
+    sugestoes: achados.slice(0, MAX_SUGESTOES).map(sugestao),
+    ...(achados.length ? { dica: `A norma "${chave}" não está na biblioteca. As sugestões são de outras normas: confira qual é a certa antes de citar.` } : {}),
+  };
+}
+
+/** Texto que não é ID ("LGPD art. 46"): o que a busca acha com ele. */
+async function sugestoesParaTexto(client: LibraryClient, texto: string) {
+  const r = await client.search(texto, { limite: MAX_SUGESTOES }).catch(() => undefined);
+  return {
+    sugestoes: (r?.resultados ?? []).map(sugestao),
+    ...(r?.voceQuisDizer ? { voce_quis_dizer: { chave: r.voceQuisDizer.chave, citacao: r.voceQuisDizer.curto, nome: r.voceQuisDizer.nome } } : {}),
+  };
 }
 
 function trechoPedidoDe(item: Item) {
@@ -214,7 +224,7 @@ export function registerLibraryTools(server: McpServer, config: Config, tokens?:
           existe: false,
           id,
           mensagem: ID.test(id) ? 'Este ID não está na biblioteca. Não cite nada com ele.' : 'Isto não é um ID da biblioteca (formato "lgpd:art_46"). Use um id das sugestões ou guard_search_law.',
-          ...(await sugestoesParaId(client, ID.test(id) ? id : `:${id}`)),
+          ...(ID.test(id) ? await sugestoesParaId(client, id) : await sugestoesParaTexto(client, id)),
         });
       } catch (error) {
         return failure(error);
@@ -237,7 +247,7 @@ export function registerLibraryTools(server: McpServer, config: Config, tokens?:
     },
     async ({ id }) => {
       try {
-        if (!ID.test(id)) return text({ existe: false, id, mensagem: 'Isto não é um ID da biblioteca (formato "lgpd:art_46"). Use guard_search_law.', ...(await sugestoesParaId(client, `:${id}`)) });
+        if (!ID.test(id)) return text({ existe: false, id, mensagem: 'Isto não é um ID da biblioteca (formato "lgpd:art_46"). Use guard_search_law.', ...(await sugestoesParaTexto(client, id)) });
         let r;
         try {
           r = await client.itemNaEmpresa(id);

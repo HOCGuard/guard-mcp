@@ -98,6 +98,7 @@ const VETADO = {
   trechos: [{ id: 'lgpd:art_28__caput', rotulo: 'caput', citacao: 'LGPD, art. 28, caput (vetado)', situacao: 'vetado', texto: '', nivel: 0 }],
   redacoes: [], ligacoes: { controles: [], leis: [], cwe: [], owasp: [], testes: [] },
 };
+const DE_OUTRA = (id: string, citacao: string) => ({ total: 1, contagem: { todas: 1, leis: 1, guias: 0, tecnicas: 0, hoc: 0 }, resultados: [{ id, tipo: 'item', norma: id.split(':')[0], normaCurto: 'CDC', estante: 'leis', citacao, trecho: '...', situacao: 'vigente', conferido: true }] });
 const VAZIA = { total: 0, contagem: { todas: 0, leis: 0, guias: 0, tecnicas: 0, hoc: 0 }, resultados: [] };
 
 const itens: Record<string, unknown> = { 'lgpd:art_46': ART46, 'hoc-27001:ctrl_5-31': CTRL, 'owasp-2025:cat_A01': OWASP, 'cwe:cwe_326': CWE, 'lgpd:art_28': VETADO };
@@ -197,37 +198,50 @@ test('dispositivo vetado: sem texto e com o aviso de que não vale', async () =>
   await c.close();
 });
 
-test('ID que não existe: não inventa, devolve a norma e a dica da busca', async () => {
+test('ID que não existe: não inventa nem troca de lei, devolve a norma e a dica da busca', async () => {
   rotas = (c) => {
-    if (c.url.startsWith('/api/v1/gcc/biblioteca/busca')) return { status: 200, body: VAZIA };
+    // Como no acervo real: o art. 100 existe em outras leis (CDC, ECA...), não na LGPD.
+    if (c.url.startsWith('/api/v1/gcc/biblioteca/busca')) return { status: 200, body: DE_OUTRA('cdc:art_100', 'CDC, art. 100') };
     if (c.url === '/api/v1/gcc/biblioteca/normas/lgpd') return { status: 200, body: { norma: { chave: 'lgpd', curto: 'LGPD', nome: 'Lei 13.709/2018', conferido: true }, vigencia: VIGENCIA, itens: [{ id: 'lgpd:art_1' }, { id: 'lgpd:art_2' }] } };
     return rotaDoItem(c);
   };
   const c = await client();
-  const r = json(await c.callTool({ name: 'guard_cite_law', arguments: { id: 'lgpd:art_999' } }));
+  const r = json(await c.callTool({ name: 'guard_cite_law', arguments: { id: 'lgpd:art_100' } }));
   assert.equal(r.existe, false);
   assert.equal(r.texto, undefined);
   assert.equal(r.citacao, undefined);
   assert.match(r.mensagem, /Não cite nada/);
   assert.deepEqual(r.sugestoes, []);
+  assert.match(r.dica, /Não cite outra lei no lugar/);
   assert.deepEqual(r.norma, { chave: 'lgpd', citacao: 'LGPD', nome: 'Lei 13.709/2018', itens: 2 });
   // A busca foi pelo dispositivo legível, não pelo ID cru.
-  assert.ok(chamadas.some((ch) => ch.url.startsWith('/api/v1/gcc/biblioteca/busca?q=art+999')));
+  assert.ok(chamadas.some((ch) => ch.url.startsWith('/api/v1/gcc/biblioteca/busca?q=art+100')));
   await c.close();
 });
 
 test('ID com a norma digitada errada: "você quis dizer" e o mesmo item na norma certa', async () => {
   rotas = (c) => {
     if (c.url.startsWith('/api/v1/gcc/biblioteca/busca?q=lgdp')) return { status: 200, body: { ...VAZIA, voceQuisDizer: { chave: 'lgpd', curto: 'LGPD', nome: 'Lei 13.709/2018' } } };
-    if (c.url.startsWith('/api/v1/gcc/biblioteca/busca')) return { status: 200, body: VAZIA };
+    // "art 46" sozinho acha o art. 46 de outras leis: a sugestão não pode ser uma delas.
+    if (c.url.startsWith('/api/v1/gcc/biblioteca/busca')) return { status: 200, body: DE_OUTRA('cdc:art_46', 'CDC, art. 46') };
     return rotaDoItem(c);
   };
   const c = await client();
   const r = json(await c.callTool({ name: 'guard_cite_law', arguments: { id: 'lgdp:art_46' } }));
+  assert.equal(r.sugestoes.length, 1);
   assert.equal(r.existe, false);
   assert.deepEqual(r.voce_quis_dizer, { chave: 'lgpd', citacao: 'LGPD', nome: 'Lei 13.709/2018' });
   assert.equal(r.sugestoes[0].id, 'lgpd:art_46');
   assert.equal(r.sugestoes[0].citacao, 'LGPD, art. 46');
+  await c.close();
+});
+
+test('chave que não é norma nenhuma: só então sugere de outras normas, avisando', async () => {
+  rotas = (c) => (c.url.startsWith('/api/v1/gcc/biblioteca/busca?q=art') ? { status: 200, body: DE_OUTRA('cdc:art_46', 'CDC, art. 46') } : c.url.startsWith('/api/v1/gcc/biblioteca/busca') ? { status: 200, body: VAZIA } : undefined);
+  const c = await client();
+  const r = json(await c.callTool({ name: 'guard_cite_law', arguments: { id: 'xyzw:art_46' } }));
+  assert.equal(r.sugestoes[0].id, 'cdc:art_46');
+  assert.match(r.dica, /outras normas/);
   await c.close();
 });
 
