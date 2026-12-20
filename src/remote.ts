@@ -9,7 +9,7 @@ import { registerExplainTool } from './tools/advanced.ts';
 import { registerDocumentTools } from './tools/documents.ts';
 import { registerAutomationTools } from './tools/automations.ts';
 import { registerLibraryTools } from './tools/library.ts';
-import { LIBRARY_COMPANY_SCOPE, LIBRARY_READ_SCOPE } from './library-client.ts';
+import { LIBRARY_COMPANY_SCOPE } from './library-client.ts';
 import { AUTOMATIONS_PROPOSE_SCOPE, AUTOMATIONS_READ_SCOPE } from './automations-client.ts';
 import { registerPurposeTools } from './tools/purposes.ts';
 import { registerScanTools } from './tools/scan.ts';
@@ -41,8 +41,9 @@ export const REMOTE_TOOL_SCOPES: Readonly<Record<string, readonly string[]>> = {
   guard_propose_automation: [AUTOMATIONS_PROPOSE_SCOPE],
   guard_list_automation_proposals: [AUTOMATIONS_PROPOSE_SCOPE],
   guard_cancel_automation_proposal: [AUTOMATIONS_PROPOSE_SCOPE],
-  guard_search_law: [LIBRARY_READ_SCOPE],
-  guard_cite_law: [LIBRARY_READ_SCOPE],
+  // Biblioteca de leis: conteúdo público, só pede login (Hguard-3964).
+  guard_search_law: [],
+  guard_cite_law: [],
   guard_law_in_company: [LIBRARY_COMPANY_SCOPE],
   guard_explain: [],
 };

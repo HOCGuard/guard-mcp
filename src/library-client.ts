@@ -8,17 +8,16 @@ import { createTokenProvider, type TokenProvider } from './auth/session.ts';
 // citação pronta e o texto em vigor, índice da norma e "na sua empresa". Mesmo
 // Bearer do login; a empresa vem do token, nunca da ferramenta.
 
-/** O acervo é conteúdo público: no gcc abre com qualquer leitura do Guard, e no portão dos agentes é livre. */
-export const LIBRARY_READ_SCOPE = 'read:gcc.policy:tenant';
-/** Qualquer um destes abre o acervo no gcc (a política da empresa pode cortar uns e deixar outros). */
-export const LIBRARY_READ_SCOPES = [LIBRARY_READ_SCOPE, 'read:gcc.audit:tenant', 'read:gcc.sites:tenant', 'read:gcc.purposes:tenant'] as const;
+// O acervo é conteúdo público (decisão do dono, Hguard-3964): no gcc só pede login e no
+// portão dos agentes é livre. Buscar e citar não conferem escopo antes de chamar.
 /** "Na sua empresa" lê o resultado das análises dos sites: o escopo do relatório do Scan. */
 export const LIBRARY_COMPANY_SCOPE = 'read:gcc.audit:tenant';
 /** Ler as análises de todos os sites pode passar do tempo padrão das chamadas. */
 export const COMPANY_TIMEOUT_MS = 25_000;
-/** A mesma frase para tempo esgotado e para 502, 503 e 504. */
+/** A frase do tempo esgotado, do 502, do 504 e do 503 "as análises demoraram" do gcc. */
 export const DEMOROU = 'O Guard demorou para responder. Tente de novo em instantes.';
 const NAO_ENCONTRADO = 'urn:hoc:error:gcc:biblioteca-nao-encontrado';
+const EMPRESA_DEMOROU = 'urn:hoc:error:gcc:biblioteca-empresa-demorou';
 
 /** Chave de norma e ID de item, iguais aos do gcc (há IDs com Ñ, como "cl-19496:art_54-Ñ"). */
 export const CHAVE = /^[a-z0-9-]{1,40}$/;
@@ -116,7 +115,7 @@ export class LibraryError extends Error {
   }
 }
 
-const LOGIN = `Rode guard_login (o padrão já pede "${LIBRARY_READ_SCOPE} ${LIBRARY_COMPANY_SCOPE}"), autorize no navegador e conclua com guard_login_check.`;
+const LOGIN = `Rode guard_login (o padrão já pede "${LIBRARY_COMPANY_SCOPE}"), autorize no navegador e conclua com guard_login_check.`;
 
 export class LibraryClient {
   readonly origin: string;
@@ -135,9 +134,11 @@ export class LibraryClient {
     this.#login = config.remote ? RECONECTE : LOGIN;
   }
 
-  private async bearer(scopes: readonly string[]): Promise<string> {
+  /** `scopes` null: conteúdo público, sem conferir escopo antes (o Guard decide). */
+  private async bearer(scopes: readonly string[] | null): Promise<string> {
     const token = await this.#tokens.currentToken();
     if (!token) throw new LibraryError(`Você não está conectado ao HOC Guard (ou o login expirou). ${this.#login}`, 401);
+    if (!scopes) return token;
     // Com currentScopes (modo remoto) o escopo vem do provedor, nunca do disco.
     const granted = this.#tokens.currentScopes
       ? await this.#tokens.currentScopes()
@@ -146,12 +147,12 @@ export class LibraryClient {
     return token;
   }
 
-  private async doFetch(path: string, token: string, timeoutMs: number): Promise<Response> {
+  private async doFetch(path: string, token: string, signal: AbortSignal): Promise<Response> {
     try {
       return await this.#fetch(`${this.origin}${path}`, {
         method: 'GET',
         headers: { Authorization: `Bearer ${token}`, accept: 'application/json' },
-        signal: AbortSignal.timeout(timeoutMs),
+        signal,
       });
     } catch (cause) {
       if (cause instanceof Error && (cause.name === 'TimeoutError' || cause.name === 'AbortError')) throw new LibraryError(DEMOROU, undefined, 'demorou');
@@ -159,14 +160,17 @@ export class LibraryClient {
     }
   }
 
-  private async request<T>(scopes: readonly string[], path: string, timeoutMs = this.#timeoutMs): Promise<T> {
+  private async request<T>(scopes: readonly string[] | null, path: string, timeoutMs = this.#timeoutMs): Promise<T> {
+    // Um prazo só para a operação inteira, inclusive a renovação por 401.
+    const signal = AbortSignal.timeout(timeoutMs);
     let token = await this.bearer(scopes);
-    let response = await this.doFetch(path, token, timeoutMs);
+    let response = await this.doFetch(path, token, signal);
     if (response.status === 401) {
       const renewed = await this.#tokens.forceRefresh();
+      if (signal.aborted) throw new LibraryError(DEMOROU, undefined, 'demorou');
       if (renewed) {
         token = renewed;
-        response = await this.doFetch(path, token, timeoutMs);
+        response = await this.doFetch(path, token, signal);
       }
     }
     let text: string;
@@ -183,15 +187,15 @@ export class LibraryClient {
   search(q: string, opcoes: { estante?: Estante; limite?: number } = {}): Promise<ResultadoDaBusca> {
     const qs = new URLSearchParams({ q, limite: String(opcoes.limite ?? 10) });
     if (opcoes.estante) qs.set('estante', opcoes.estante);
-    return this.request(LIBRARY_READ_SCOPES, `/api/v1/gcc/biblioteca/busca?${qs}`);
+    return this.request(null, `/api/v1/gcc/biblioteca/busca?${qs}`);
   }
 
   item(id: string): Promise<Item> {
-    return this.request(LIBRARY_READ_SCOPES, `/api/v1/gcc/biblioteca/itens/${encodeURIComponent(id)}`);
+    return this.request(null, `/api/v1/gcc/biblioteca/itens/${encodeURIComponent(id)}`);
   }
 
   norma(chave: string): Promise<NormaComIndice> {
-    return this.request(LIBRARY_READ_SCOPES, `/api/v1/gcc/biblioteca/normas/${encodeURIComponent(chave)}`);
+    return this.request(null, `/api/v1/gcc/biblioteca/normas/${encodeURIComponent(chave)}`);
   }
 
   itemNaEmpresa(id: string): Promise<ItemNaEmpresa> {
@@ -199,12 +203,12 @@ export class LibraryClient {
   }
 }
 
-function semPermissao(scopes: readonly string[], login: string): string {
-  const acao = scopes.length === 1 && scopes[0] === LIBRARY_COMPANY_SCOPE ? 'ler o resultado das análises dos sites da empresa' : 'consultar a biblioteca de leis';
+function semPermissao(scopes: readonly string[] | null, login: string): string {
+  const acao = scopes?.length === 1 && scopes[0] === LIBRARY_COMPANY_SCOPE ? 'ler o resultado das análises dos sites da empresa' : 'consultar a biblioteca de leis';
   return `Seu login não permite ${acao}. Se você entrou antes desta versão, ${login} Se já fez isso, o papel da sua conta no Guard não permite: peça a um administrador.`;
 }
 
-function erroHttp(status: number, body: string, scopes: readonly string[], login: string): LibraryError {
+function erroHttp(status: number, body: string, scopes: readonly string[] | null, login: string): LibraryError {
   let p: { type?: string; detail?: string; title?: string; motivo?: string } = {};
   try {
     p = JSON.parse(body) as typeof p;
@@ -219,6 +223,7 @@ function erroHttp(status: number, body: string, scopes: readonly string[], login
   // Só o 404 da biblioteca quer dizer "não existe"; outro 404 (rota, proxy) é erro.
   if (status === 404 && p.type === NAO_ENCONTRADO) return new LibraryError('Não está na biblioteca.', status, 'nao-encontrado');
   if (status === 404) return new LibraryError('O Guard não achou a biblioteca neste endereço (404). Tente de novo mais tarde.', status, code ?? 'rota-404');
-  if (status === 502 || status === 503 || status === 504) return new LibraryError(DEMOROU, status, 'demorou');
+  if (status === 502 || status === 504 || p.type === EMPRESA_DEMOROU) return new LibraryError(DEMOROU, status, 'demorou');
+  if (status === 503) return new LibraryError('O Guard está fora do ar agora. Tente de novo mais tarde.', status, code);
   return new LibraryError(p.detail ?? p.title ?? `O Guard respondeu ${status}.`, status, code);
 }
