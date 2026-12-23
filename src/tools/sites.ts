@@ -1,12 +1,17 @@
+import { stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import * as z from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
 import type { Config } from '../config.ts';
 import type { TokenProvider } from '../auth/session.ts';
 import { normalizeOrigin } from '../banner-client.ts';
+import { collect } from '../generate/collect.ts';
+import { planFooter } from '../generate/footer.ts';
 import { SITE_NAO_ENCONTRADO, SitesClient, SitesError, type Rodape, type SdkId, type SiteNoCatalogo } from '../sites-client.ts';
 
-// O que está instalado nos sites da empresa e como está o rodapé de confiança.
-// Só leitura: configurar é na tela do Guard, pelo link devolvido.
+// O que está instalado nos sites da empresa, como está o rodapé de confiança e
+// a instalação dele no projeto local. No Guard é só leitura: configurar é na
+// tela, pelo link devolvido.
 
 const NOME_SDK: Record<SdkId, string> = {
   banner: 'Banner de cookies',
@@ -49,6 +54,16 @@ function acharSites(sites: SiteNoCatalogo[], site: string): SiteNoCatalogo[] {
   const achados = alvo ? sites.filter((s) => dominio(s.dominio) === alvo) : [];
   if (!achados.length) throw new SitesError(SITE_NAO_ENCONTRADO, 404);
   return achados;
+}
+
+/** O único site que casa; com dois no mesmo domínio, pede o id. */
+function umSite(sites: SiteNoCatalogo[], site: string): SiteNoCatalogo {
+  const achados = acharSites(sites, site);
+  if (achados.length > 1) {
+    const opcoes = achados.map((s) => `${s.id} (${s.nome})`).join(', ');
+    throw new SitesError(`Mais de um site com esse domínio. Informe o id: ${opcoes}.`);
+  }
+  return achados[0]!;
 }
 
 /** Sem sinal primeiro, depois o banner que falta (base dos outros). Mesma ordem da tela. */
@@ -116,12 +131,7 @@ export function registerSiteTools(server: McpServer, config: Config, tokens?: To
     },
     async ({ site }) => {
       try {
-        const achados = acharSites(await client.catalog(), site);
-        if (achados.length > 1) {
-          const opcoes = achados.map((s) => `${s.id} (${s.nome})`).join(', ');
-          return failure(new SitesError(`Mais de um site com esse domínio. Informe o id: ${opcoes}.`));
-        }
-        const { id } = achados[0]!;
+        const { id } = umSite(await client.catalog(), site);
         const r = await client.footer(id);
         return text({
           modo: r.config.modo,
@@ -132,6 +142,38 @@ export function registerSiteTools(server: McpServer, config: Config, tokens?: To
           ultimo_sinal: r.ultimoSinal,
           link_configurar: client.footerLink(id),
         });
+      } catch (error) {
+        return failure(error);
+      }
+    },
+  );
+
+  // Lê e grava o projeto no disco: no modo remoto o disco seria o do servidor.
+  if (config.remote) return;
+
+  server.registerTool(
+    'guard_install_footer',
+    {
+      description:
+        'Põe o rodapé de confiança de um site da conta do HOC Guard no código do projeto, em project_path (o código não sai da máquina). Grava o trecho oficial no layout: antes de </body> e, no formato encaixe, também a marca dentro do <footer>. Devolve arquivo, mudanca (inserido, ja_estava ou manual), trecho e, se houver, onde. Em manual nada é gravado: cole o trecho como indicado em onde. Com dry_run, só diz o que faria. Exige guard_login.',
+      inputSchema: z.object({ site: campoSite, project_path: z.string().min(1).describe('Pasta raiz do projeto do site.'), dry_run: z.boolean().optional() }),
+      annotations: { title: 'Instalar o rodapé de confiança', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ site, project_path, dry_run }) => {
+      try {
+        if (!(await stat(project_path).catch(() => null))?.isDirectory()) {
+          return failure(new SitesError(`Não achei a pasta do projeto: ${project_path}.`));
+        }
+        const { id } = umSite(await client.catalog(), site);
+        const r = await client.footer(id);
+        const { files } = await collect(project_path);
+        const plano = r.trecho ? planFooter(files, r.config.modo, r.trecho) : null;
+        if (!plano) {
+          return failure(new SitesError(`Este site ainda não tem chave, por isso não há trecho para instalar. Abra o rodapé no Guard: ${client.footerLink(id)}`));
+        }
+        const { conteudo, ...saida } = plano;
+        if (conteudo !== undefined && !dry_run) await writeFile(join(project_path, saida.arquivo!), conteudo);
+        return text({ ...saida, ...(dry_run ? { dry_run } : {}) });
       } catch (error) {
         return failure(error);
       }

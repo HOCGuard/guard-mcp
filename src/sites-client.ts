@@ -5,8 +5,8 @@ import { createTokenProvider, type TokenProvider } from './auth/session.ts';
 import { loginHint, SITES_READ_SCOPE } from './purposes-client.ts';
 import { hasScope, parseScopes } from './scopes.ts';
 
-// "Instalar no site" e rodapé de confiança do gcc (Hguard-4004). Só leitura: o
-// agente não grava rodapé, isso é feito na tela do Guard.
+// "Instalar no site" e rodapé de confiança do gcc (Hguard-4004). Só leitura no
+// Guard: o agente não muda o rodapé, isso é feito na tela do Guard.
 
 export type SdkId = 'banner' | 'rodape' | 'escuta' | 'selo' | 'central';
 
@@ -33,6 +33,8 @@ export interface Rodape {
   deFora: { nome: string; motivo: 'nao_publicado' | 'sem_banner' | 'sem_contato' }[];
   paginas: number;
   ultimoSinal: string | null;
+  /** Trecho oficial de instalação; `null` quando o site ainda não tem chave. */
+  trecho: string | null;
 }
 
 export class SitesError extends Error {

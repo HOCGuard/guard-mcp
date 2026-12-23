@@ -159,6 +159,7 @@ Verifique se o banner do meu site realmente bloqueia os rastreadores.
 | `guard_law_in_company` | Testes do Scan ligados a um item e o resultado nos sites da empresa (evidência, não prova de cumprimento) |
 | `guard_list_site_sdks` | Mostra o que está instalado em cada site da conta (banner, rodapé, escuta, selo, Central), com o próximo passo e o link |
 | `guard_get_footer` | Mostra o rodapé de confiança de um site: páginas, links, o que ficou de fora e por quê, e o link para configurar |
+| `guard_install_footer` | Põe o rodapé de confiança no código do projeto (`project_path`), ou diz onde colar quando não há lugar claro. Só no modo local |
 
 A varredura é demorada, então o ciclo tem três passos em vez de uma chamada que expira. O resultado
 traz só o que precisa de atenção; passe `include_passed` para ver também o que está correto.
@@ -196,8 +197,9 @@ reproduzido) e CWE com a ressalva do MITRE quando houver.
 ## Sites e rodapé de confiança
 
 Com login, o agente lê o que está instalado nos sites (`guard_list_site_sdks`) e como está o rodapé
-de confiança de um deles (`guard_get_footer`), por id, domínio ou URL. Só leitura: instalar e
-configurar é na tela do Guard (`/privacidade/instalar`). Precisa da permissão `read:gcc.sites:tenant`
+de confiança de um deles (`guard_get_footer`), por id, domínio ou URL. `guard_install_footer` põe o
+rodapé no código do projeto (o código não sai da máquina; `dry_run` só mostra o que faria).
+Configurar o rodapé é na tela do Guard (`/privacidade/instalar`). Precisa da permissão `read:gcc.sites:tenant`
 (já pedida por `guard_login`; quem entrou antes roda `guard_login` de novo).
 
 ## Automações (Studio)
