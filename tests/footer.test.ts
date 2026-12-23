@@ -241,6 +241,27 @@ test('site sem chave (trecho null): erro dizendo o que falta', async () => {
   assert.match(r.texto, /ainda não tem chave.*\/privacidade\/instalar\/s1\/rodape/);
 });
 
+test('arquivo fora de UTF-8: manual e bytes intactos, com e sem dry_run', async () => {
+  const raiz = await projeto({ 'index.html': '' });
+  const bytes = Buffer.from(HTML.replace('<head></head>', '<head><title>Política</title></head>'), 'latin1');
+  await writeFile(join(raiz, 'index.html'), bytes);
+  for (const extra of [{ dry_run: true }, {}]) {
+    const r = (await instalar(raiz, extra)).json();
+    assert.equal(r.mudanca, 'manual');
+    assert.equal(r.arquivo, 'index.html');
+    assert.equal(r.trecho, BARRA);
+    assert.match(r.onde, /UTF-8.*antes de <\/body>/);
+    assert.deepEqual(await readFile(join(raiz, 'index.html')), bytes);
+  }
+});
+
+test('trecho em formato desconhecido: erro que manda copiar da tela', async () => {
+  rodape = { modo: 'barra', trecho: '<script></script>' };
+  const r = await instalar(await projeto({ 'index.html': HTML }));
+  assert.ok(r.erro);
+  assert.match(r.texto, /Não reconheci o trecho.*\/privacidade\/instalar\/s1\/rodape/);
+});
+
 test('project_path que não é pasta: erro claro', async () => {
   const r = await instalar(join(dir, 'nao-existe'));
   assert.ok(r.erro);

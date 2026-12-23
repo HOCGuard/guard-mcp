@@ -1,4 +1,4 @@
-import { stat, writeFile } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import * as z from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
@@ -167,12 +167,25 @@ export function registerSiteTools(server: McpServer, config: Config, tokens?: To
         const { id } = umSite(await client.catalog(), site);
         const r = await client.footer(id);
         const { files } = await collect(project_path);
-        const plano = r.trecho ? planFooter(files, r.config.modo, r.trecho) : null;
-        if (!plano) {
+        if (!r.trecho) {
           return failure(new SitesError(`Este site ainda não tem chave, por isso não há trecho para instalar. Abra o rodapé no Guard: ${client.footerLink(id)}`));
         }
-        const { conteudo, ...saida } = plano;
-        if (conteudo !== undefined && !dry_run) await writeFile(join(project_path, saida.arquivo!), conteudo);
+        const plano = planFooter(files, r.config.modo, r.trecho);
+        if (!plano) {
+          return failure(new SitesError(`Não reconheci o trecho deste site. Copie pela tela do Guard: ${client.footerLink(id)}`));
+        }
+        let { conteudo, ...saida } = plano;
+        if (conteudo !== undefined) {
+          const alvo = join(project_path, saida.arquivo!);
+          // Regravar um arquivo que não é UTF-8 estragaria os acentos dele.
+          const lido = files.find((f) => f.path === saida.arquivo)!.content;
+          if (!(await readFile(alvo)).equals(Buffer.from(lido, 'utf8'))) {
+            const colar = r.config.modo === 'encaixe' ? 'dentro do rodapé do site' : 'antes de </body>';
+            saida = { ...saida, mudanca: 'manual', onde: `${saida.arquivo} não está em UTF-8: cole o trecho ${colar}, pelo seu editor.` };
+          } else if (!dry_run) {
+            await writeFile(alvo, conteudo);
+          }
+        }
         return text({ ...saida, ...(dry_run ? { dry_run } : {}) });
       } catch (error) {
         return failure(error);
