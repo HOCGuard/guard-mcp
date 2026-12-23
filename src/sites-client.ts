@@ -100,7 +100,9 @@ export class SitesClient {
   private async semAcesso(): Promise<string> {
     const sites = this.#remote ? undefined : (await loadCredentials(this.#credentialsPath))?.sites;
     if (sites === 'pedido') return SEM_PERMISSAO;
-    if (sites === 'recusado') return `Ver os sites por aqui ainda não está liberado no seu login. Veja na tela: ${this.catalogLink()}`;
+    if (sites === 'recusado') {
+      return `Ver os sites por aqui ainda não está liberado no seu login. Veja na tela: ${this.catalogLink()} Se a liberação for recente, entre de novo com guard_login.`;
+    }
     return `Seu login não permite ver os sites da empresa. ${this.#login} Se continuar sem acesso, peça a um administrador.`;
   }
 

@@ -101,7 +101,7 @@ export function registerSiteTools(server: McpServer, config: Config, tokens?: To
     'guard_list_site_sdks',
     {
       description:
-        'Lista os sites da conta do HOC Guard e o que está instalado em cada um (banner de cookies, rodapé de confiança, escuta de formulários, selo, Central embutida): instalado, sem_sinal ou nao_instalado, com o próximo passo e o link para instalar. Para um site só, informe site. É o sinal que o Guard recebe, não garantia de que o site cumpre a lei. Exige guard_login.',
+        'Lista os sites da conta do HOC Guard e o que está instalado em cada um (banner de cookies, rodapé de confiança, escuta de formulários, selo, Central embutida): instalado, sem_sinal ou nao_instalado, com o próximo passo e o link para instalar. Para um site só, informe site. Banner, rodapé e escuta contam pelo que o Guard viu no site; selo e Central embutida, pelo que está configurado. Não é garantia de que o site cumpre a lei. Exige guard_login.',
       inputSchema: z.object({ site: campoSite.optional() }),
       annotations: { title: 'Ver o que está instalado nos sites', ...ro },
     },
