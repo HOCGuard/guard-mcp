@@ -157,6 +157,8 @@ Verifique se o banner do meu site realmente bloqueia os rastreadores.
 | `guard_search_law` | Busca na biblioteca de leis e normas (LGPD, RGPD, ANPD, NIST, OWASP, CWE, HOC-27001, HOC-27701) por assunto, citação ou ID |
 | `guard_cite_law` | Cita um item pelo ID: citação pronta, texto literal em vigor, vigência, fonte e avisos. ID que não existe volta com sugestões |
 | `guard_law_in_company` | Testes do Scan ligados a um item e o resultado nos sites da empresa (evidência, não prova de cumprimento) |
+| `guard_list_site_sdks` | Mostra o que está instalado em cada site da conta (banner, rodapé, escuta, selo, Central), com o próximo passo e o link |
+| `guard_get_footer` | Mostra o rodapé de confiança de um site: páginas, links, o que ficou de fora e por quê, e o link para configurar |
 
 A varredura é demorada, então o ciclo tem três passos em vez de uma chamada que expira. O resultado
 traz só o que precisa de atenção; passe `include_passed` para ver também o que está correto.
@@ -190,6 +192,15 @@ Com login, o agente acha e cita leis, normas e controles pelo ID, com o texto co
 Normas HOC (HOC-27001, HOC-27701) são texto do Grupo HOC que segue a numeração da ISO: saem com
 `conferido: false` e nunca viram "conforme a ISO". OWASP vem com a atribuição (o texto não é
 reproduzido) e CWE com a ressalva do MITRE quando houver.
+
+## Sites e rodapé de confiança
+
+Com login, o agente lê o que está instalado nos sites (`guard_list_site_sdks`) e como está o rodapé
+de confiança de um deles (`guard_get_footer`), por id, domínio ou URL. Só leitura: instalar e
+configurar é na tela do Guard (`/privacidade/instalar`). Precisa da permissão `read:gcc.sites:tenant`
+(já pedida por `guard_login`; quem entrou antes roda `guard_login` de novo).
+
+> Publicar esta versão só depois que a migration 297 do hoc-core estiver em produção.
 
 ## Automações (Studio)
 
@@ -228,11 +239,11 @@ link devolvido (`/privacidade/finalidades/<id>`), revisar e clicar em **Liberar*
 | Editar o rascunho, preservando o que não mandou | Usar legítimo interesse com dado sensível |
 | Editar e cancelar a própria proposta (mesmo agente e mesma pessoa) | Mexer em rascunho aberto na tela, por outra pessoa ou por outro agente |
 | Propor em cima da versão liberada (vira um rascunho novo) | Abrir outro rascunho quando já há um rascunho de outra pessoa: ela libera ou descarta antes |
-| Consultar e propor finalidades e rascunhos de documentos | Chegar a qualquer outra rota do Guard: o token do agente só alcança finalidades e rascunhos de documentos |
+| Consultar e propor finalidades e rascunhos de documentos | Gravar o que não é rascunho ou proposta: o Guard só abre ao agente as rotas das ferramentas acima |
 
 Regras checadas antes de enviar: legítimo interesse não vale para dado sensível (use consentimento)
 e sempre exige o teste nas três fases (interesse, necessidade, balanceamento) e como a pessoa se opõe.
-O login pede `read:gcc.purposes:tenant write:gcc.purposes:tenant read:gcc.policy:tenant write:gcc.policy:tenant` por padrão, mas o token só recebe o que o papel
+O login pede `read:gcc.purposes:tenant write:gcc.purposes:tenant read:gcc.policy:tenant write:gcc.policy:tenant`, entre outras, por padrão, mas o token só recebe o que o papel
 da pessoa na conta permite; sem permissão de edição, as ferramentas de escrita dizem isso.
 
 O roteiro pronto é o prompt **guard-map-purposes** (e a skill `skills/guard-map-purposes`): acha no
@@ -271,7 +282,8 @@ HTTP: `guard-mcp serve-http` ou `GUARD_MCP_TRANSPORT=http`. Sem isso, nada muda:
 - Transporte Streamable HTTP sem sessão, na especificação 2026-07-28 (com `server/discover`).
   Cliente da especificação 2025 é atendido no modo sem estado, uma instância por requisição.
 - Só as ferramentas que não leem arquivo local: varredura (`guard_scan_site`,
-  `guard_get_scan_status`, `guard_get_scan_results`), finalidades, documentos e `guard_explain`.
+  `guard_get_scan_status`, `guard_get_scan_results`), finalidades, documentos, automações, biblioteca de leis, sites (`guard_list_site_sdks`,
+  `guard_get_footer`) e `guard_explain`.
   As de projeto local e as de login (`guard_login*`, `guard_logout`) ficam de fora.
 - O servidor não emite nem valida token. Exige `Authorization: Bearer`, repassa o token só ao core
   do Guard (`GUARD_AUTH_URL`) e o core confere sessão, escopos e política a cada chamada. Sem token,
