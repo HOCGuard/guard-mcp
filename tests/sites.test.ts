@@ -8,7 +8,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { createServer } from '../src/server.ts';
 import { PURPOSES_LOGIN_SCOPE } from '../src/purposes-client.ts';
-import { REMOTE_TOOL_SCOPES } from '../src/remote.ts';
+import { createRemoteServer, REMOTE_TOOL_SCOPES } from '../src/remote.ts';
 
 type Resposta = { status: number; body?: unknown } | undefined;
 
@@ -226,6 +226,22 @@ test('403 com o scope no login: falta permissão na conta, sem mandar entrar de 
     assert.match(r.texto, /não tem permissão.*administrador/);
     assert.doesNotMatch(r.texto, /guard_login/);
   }
+});
+
+test('remoto: 403 com o scope no token é falta de permissão, sem mandar reconectar', async () => {
+  rotas = () => ({ status: 403, body: { type: 'urn:hoc:error:auth:insufficient-scope', detail: 'sem escopo' } });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const c = new Client({ name: 'test', version: '0.0.0' });
+  const server = createRemoteServer(
+    { apiUrl: 'http://127.0.0.1:1', tenant: 'public', requestTimeoutMs: 5000, sdkUrl: 'https://guard.test/sdk/banner.js', serviceToken: undefined, authUrl: base, credentialsPath: credPath },
+    { token: 'jwt-remoto', clientId: 'x', scopes: [] },
+  );
+  await Promise.all([server.connect(b), c.connect(a)]);
+  const r = await c.callTool({ name: 'guard_list_site_sdks', arguments: {} });
+  await c.close();
+  const texto = (r as { content: { text: string }[] }).content[0]!.text;
+  assert.match(texto, /não tem permissão.*administrador/);
+  assert.doesNotMatch(texto, /[Rr]econecte/);
 });
 
 test('login que já pediu o scope e não o recebeu: falta permissão na conta', async () => {

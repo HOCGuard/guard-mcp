@@ -262,7 +262,7 @@ test('guard_login: core que recusa só o scope de sites conecta com os demais e 
   assert.match(pedidos[1]!, /read:workflow:tenant propose:workflow:tenant/);
   assert.match(texto(await c.callTool({ name: 'guard_login_check', arguments: {} })), /Conectado/);
   const r = await c.callTool({ name: 'guard_list_site_sdks', arguments: {} });
-  assert.match(texto(r), /ainda não liberava/);
+  assert.match(texto(r), /ainda não está liberado no seu login\. Veja na tela: /);
   assert.doesNotMatch(texto(r), /guard_login/);
   await c.close();
 });

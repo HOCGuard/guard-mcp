@@ -87,10 +87,7 @@ export class SitesClient {
   private async bearer(): Promise<string> {
     const token = await this.#tokens.currentToken();
     if (!token) throw new SitesError(`Você não está conectado ao HOC Guard (ou o login expirou). ${this.#login}`, 401);
-    // Com currentScopes (modo remoto) o escopo vem do provedor, nunca do disco.
-    const granted = this.#tokens.currentScopes
-      ? await this.#tokens.currentScopes()
-      : parseScopes((await loadCredentials(this.#credentialsPath))?.scope);
+    const granted = await this.escopos();
     if (granted.length > 0 && !hasScope(granted, SITES_READ_SCOPE)) {
       throw new SitesError(await this.semAcesso(), 403, 'missing-scope');
     }
@@ -101,15 +98,20 @@ export class SitesClient {
   private async semAcesso(): Promise<string> {
     const sites = this.#remote ? undefined : (await loadCredentials(this.#credentialsPath))?.sites;
     if (sites === 'pedido') return SEM_PERMISSAO;
-    if (sites === 'recusado') return `Quando você entrou, o Guard ainda não liberava ver os sites por aqui. Se já foi liberado, entre de novo. Veja na tela: ${this.catalogLink()}`;
+    if (sites === 'recusado') return `Ver os sites por aqui ainda não está liberado no seu login. Veja na tela: ${this.catalogLink()}`;
     return `Seu login não permite ver os sites da empresa. ${this.#login} Se continuar sem acesso, peça a um administrador.`;
   }
 
   /** O servidor recusou um login que já tem o scope: o que falta é permissão na conta. */
   private async recusado(): Promise<string> {
-    if (this.#remote) return this.semAcesso();
-    const granted = parseScopes((await loadCredentials(this.#credentialsPath))?.scope);
-    return hasScope(granted, SITES_READ_SCOPE) ? SEM_PERMISSAO : this.semAcesso();
+    return hasScope(await this.escopos(), SITES_READ_SCOPE) ? SEM_PERMISSAO : this.semAcesso();
+  }
+
+  /** Com currentScopes (modo remoto) o escopo vem do provedor, nunca do disco. */
+  private async escopos(): Promise<readonly string[]> {
+    return this.#tokens.currentScopes
+      ? this.#tokens.currentScopes()
+      : parseScopes((await loadCredentials(this.#credentialsPath))?.scope);
   }
 
   private async doFetch(path: string, token: string): Promise<Response> {
