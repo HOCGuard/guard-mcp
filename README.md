@@ -200,8 +200,6 @@ de confiança de um deles (`guard_get_footer`), por id, domínio ou URL. Só lei
 configurar é na tela do Guard (`/privacidade/instalar`). Precisa da permissão `read:gcc.sites:tenant`
 (já pedida por `guard_login`; quem entrou antes roda `guard_login` de novo).
 
-> Publicar esta versão só depois que a migration 297 do hoc-core estiver em produção.
-
 ## Automações (Studio)
 
 O agente nunca publica, ativa nem executa automações. Fluxo:

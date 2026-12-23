@@ -57,6 +57,7 @@ export function createTokenProvider(config: Config, opts: { fetchImpl?: FetchImp
       // Rotação: o servidor deve mandar um refresh_token novo a cada renovação.
       // Se por algum motivo não mandar, mantém o antigo em vez de perder a sessão.
       next.refresh_token = refreshed.refresh_token ?? cred.refresh_token;
+      if (cred.sites) next.sites = cred.sites;
       await saveCredentials(credPath, next);
       return next.access_token;
     } catch (error) {

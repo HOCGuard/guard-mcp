@@ -2,7 +2,7 @@ import * as z from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
 import type { Config } from '../config.ts';
 import { DEFAULT_AUTH_URL } from '../config.ts';
-import { LEGACY_FULL_LOGIN_SCOPE, LEGACY_LOGIN_SCOPE, PURPOSES_LOGIN_SCOPE } from '../purposes-client.ts';
+import { LEGACY_FULL_LOGIN_SCOPE, LEGACY_LOGIN_SCOPE, PURPOSES_LOGIN_SCOPE, SITES_READ_SCOPE } from '../purposes-client.ts';
 import {
   resolveCredentialsPath,
   resolvePendingPath,
@@ -13,6 +13,7 @@ import {
   loadPendingLogin,
   deletePendingLogin,
   type StoredCredentials,
+  type PedidoDeSites,
 } from '../credentials.ts';
 import {
   requestDeviceCode,
@@ -70,12 +71,16 @@ export function registerAuthTools(server: McpServer, config: Config): void {
             agentClient: mapAgentClient(clientInfoName),
           });
         let device;
-        // Servidor antigo recusa o pedido padrão inteiro com invalid_scope:
-        // cai para os nomes antigos e, por fim, para o pedido sem auditoria.
-        const tentativas = scope === PURPOSES_LOGIN_SCOPE ? [scope, LEGACY_FULL_LOGIN_SCOPE, LEGACY_LOGIN_SCOPE] : [scope];
+        // Servidor antigo recusa o pedido padrão inteiro com invalid_scope: tira
+        // primeiro só o scope de sites, depois cai para os nomes antigos e, por
+        // fim, para o pedido sem auditoria.
+        const semSites = scope.split(' ').filter((s) => s !== SITES_READ_SCOPE).join(' ');
+        const tentativas = scope === PURPOSES_LOGIN_SCOPE ? [scope, semSites, LEGACY_FULL_LOGIN_SCOPE, LEGACY_LOGIN_SCOPE] : [scope];
+        let sites: PedidoDeSites | undefined;
         for (let i = 0; ; i++) {
           try {
             device = await pedir(tentativas[i]!);
+            if (scope.split(' ').includes(SITES_READ_SCOPE)) sites = tentativas[i]!.split(' ').includes(SITES_READ_SCOPE) ? 'pedido' : 'recusado';
             break;
           } catch (error) {
             if (!(error instanceof DeviceFlowError && error.code === 'invalid_scope') || i >= tentativas.length - 1) throw error;
@@ -87,6 +92,7 @@ export function registerAuthTools(server: McpServer, config: Config): void {
           verification_uri_complete: device.verification_uri_complete,
           interval: device.interval,
           expires_at: Date.now() + device.expires_in * 1000,
+          sites,
         });
         return text(
           `Abra ${device.verification_uri_complete} e confirme o código ${device.user_code}. ` +
@@ -134,6 +140,7 @@ export function registerAuthTools(server: McpServer, config: Config): void {
             // Sessão de agente (Etapa 1): backend antigo não manda refresh_token;
             // nesse caso a credencial fica igual à de hoje (só access_token).
             if (result.token.refresh_token) cred.refresh_token = result.token.refresh_token;
+            if (pending.sites) cred.sites = pending.sites;
             await saveCredentials(credPath, cred);
             await deletePendingLogin(pendingPath);
             const sub = decodeJwtSubject(result.token.access_token);

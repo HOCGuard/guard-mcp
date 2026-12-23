@@ -17,7 +17,13 @@ export interface StoredCredentials {
    * access_token expirar, quando então exigem guard_login de novo.
    */
   refresh_token?: string | undefined;
+  /** O que houve com o scope de sites no login: pedido e aceito pelo servidor, ou recusado por ele. */
+  sites?: PedidoDeSites | undefined;
 }
+
+export type PedidoDeSites = 'pedido' | 'recusado';
+
+const pedidoDeSites = (v: unknown): PedidoDeSites | undefined => (v === 'pedido' || v === 'recusado' ? v : undefined);
 
 // Margem de seguranca: considera o token "morto" 30s antes da expiracao real,
 // pra nao mandar um token que expira no meio do request.
@@ -38,6 +44,8 @@ export async function loadCredentials(path: string): Promise<StoredCredentials |
     }
     const cred: StoredCredentials = { access_token: parsed.access_token, expires_at: parsed.expires_at, scope: parsed.scope ?? '' };
     if (typeof parsed.refresh_token === 'string' && parsed.refresh_token.length > 0) cred.refresh_token = parsed.refresh_token;
+    const sites = pedidoDeSites(parsed.sites);
+    if (sites) cred.sites = sites;
     return cred;
   } catch {
     // Arquivo ausente ou corrompido: trata como "nao logado", nao como erro.
@@ -76,6 +84,7 @@ export interface PendingLogin {
   interval: number;
   /** epoch ms em que o device_code expira. */
   expires_at: number;
+  sites?: PedidoDeSites | undefined;
 }
 
 export function resolvePendingPath(config: Config): string {
@@ -93,6 +102,7 @@ export async function loadPendingLogin(path: string): Promise<PendingLogin | nul
       verification_uri_complete: parsed.verification_uri_complete ?? '',
       interval: parsed.interval ?? 5,
       expires_at: parsed.expires_at,
+      sites: pedidoDeSites(parsed.sites),
     };
   } catch {
     return null;

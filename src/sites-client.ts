@@ -55,6 +55,7 @@ export class SitesClient {
   readonly #tokens: TokenProvider;
   readonly #fetch: typeof fetch;
   readonly #login: string;
+  readonly #remote: boolean;
 
   constructor(config: Config, tokens?: TokenProvider) {
     this.origin = new URL(config.authUrl ?? DEFAULT_AUTH_URL).origin;
@@ -62,7 +63,8 @@ export class SitesClient {
     this.#timeoutMs = config.requestTimeoutMs;
     this.#tokens = tokens ?? createTokenProvider(config);
     this.#fetch = config.fetchImpl ?? fetch;
-    this.#login = config.remote ? RECONECTE : loginHint();
+    this.#remote = config.remote === true;
+    this.#login = this.#remote ? RECONECTE : loginHint();
   }
 
   catalogLink(): string {
@@ -90,9 +92,24 @@ export class SitesClient {
       ? await this.#tokens.currentScopes()
       : parseScopes((await loadCredentials(this.#credentialsPath))?.scope);
     if (granted.length > 0 && !hasScope(granted, SITES_READ_SCOPE)) {
-      throw new SitesError(semPermissao(this.#login), 403, 'missing-scope');
+      throw new SitesError(await this.semAcesso(), 403, 'missing-scope');
     }
     return token;
+  }
+
+  /** Sem o scope: só manda entrar de novo quem ainda não o pediu, para a pessoa não ficar em loop. */
+  private async semAcesso(): Promise<string> {
+    const sites = this.#remote ? undefined : (await loadCredentials(this.#credentialsPath))?.sites;
+    if (sites === 'pedido') return SEM_PERMISSAO;
+    if (sites === 'recusado') return `Quando você entrou, o Guard ainda não liberava ver os sites por aqui. Se já foi liberado, entre de novo. Veja na tela: ${this.catalogLink()}`;
+    return `Seu login não permite ver os sites da empresa. ${this.#login} Se continuar sem acesso, peça a um administrador.`;
+  }
+
+  /** O servidor recusou um login que já tem o scope: o que falta é permissão na conta. */
+  private async recusado(): Promise<string> {
+    if (this.#remote) return this.semAcesso();
+    const granted = parseScopes((await loadCredentials(this.#credentialsPath))?.scope);
+    return hasScope(granted, SITES_READ_SCOPE) ? SEM_PERMISSAO : this.semAcesso();
   }
 
   private async doFetch(path: string, token: string): Promise<Response> {
@@ -114,14 +131,15 @@ export class SitesClient {
       if (renewed) response = await this.doFetch(path, renewed);
     }
     const text = await response.text();
-    if (!response.ok) throw httpError(response.status, text, this.#login);
+    if (!response.ok) {
+      const erro = httpError(response.status, text, this.#login);
+      throw erro.code === 'forbidden' ? new SitesError(await this.recusado(), 403, erro.code) : erro;
+    }
     return JSON.parse(text) as T;
   }
 }
 
-function semPermissao(login: string): string {
-  return `Seu login não permite ver os sites da empresa. Se você entrou antes desta versão, ${login} Se já fez isso, o papel da sua conta no Guard não permite: peça a um administrador.`;
-}
+const SEM_PERMISSAO = 'Sua conta no Guard não tem permissão para ver os sites da empresa. Peça a um administrador e, depois de liberado, entre de novo.';
 
 function httpError(status: number, body: string, login: string): SitesError {
   let p: { type?: string; detail?: string; title?: string; motivo?: string } = {};
@@ -137,7 +155,7 @@ function httpError(status: number, body: string, login: string): SitesError {
   if (code === 'agent-route-not-allowed' || code === 'oauth-client-route-not-allowed') {
     return new SitesError('O Guard não libera essa consulta para conexões MCP. Peça para a pessoa ver na tela do Guard.', status, code);
   }
-  if (status === 403) return new SitesError(semPermissao(login), status, code);
+  if (status === 403) return new SitesError(SEM_PERMISSAO, status, 'forbidden');
   if (status === 404 && code === 'rodape-site-nao-encontrado') return new SitesError(SITE_NAO_ENCONTRADO, status, code);
   const detail = p.detail ?? p.title;
   return new SitesError(detail ? `O Guard recusou (${status}): ${detail}` : `O Guard respondeu ${status}.`, status, code);
