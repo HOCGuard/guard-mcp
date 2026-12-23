@@ -12,9 +12,14 @@ export interface PlanoDoRodape {
   onde?: string;
   /** Conteúdo novo do arquivo, quando a mudança é 'inserido'. */
   conteudo?: string;
+  /** As tags que entram, quando a mudança é 'inserido'. */
+  previa?: string[];
 }
 
 const RODAPE_JS = '/sdk/rodape.js';
+const SRC = `https://cdn.hocguard.com${RODAPE_JS}`;
+// A única forma aceita da tag: é a do trechoDe do gcc, sem atributo a mais.
+const TRECHO = /^(?:<!-- no rodapé do seu site -->\s*<div data-hoc-rodape><\/div>\s*)?<script src="([^"]*)" data-site="([A-Za-z0-9_-]{1,64})" async><\/script>$/;
 const DIV = '<div data-hoc-rodape></div>';
 // Atributo numa tag: um seletor [data-hoc-rodape] no CSS não conta.
 const COM_DIV = /<[A-Za-z][^<>]*\sdata-hoc-rodape(?![-\w])/;
@@ -78,11 +83,30 @@ function jaNoProjeto(files: SourceFile[], chave: string): { arquivo: string; cha
   return achado;
 }
 
-/** `null` quando o trecho do Guard não traz a tag do rodape.js com a chave. */
-export function planFooter(files: SourceFile[], modo: 'barra' | 'encaixe', trecho: string): PlanoDoRodape | null {
-  const script = /<script\b[^>]*><\/script>/.exec(trecho)?.[0];
-  const chave = script?.includes(RODAPE_JS) ? DATA_SITE.exec(script)?.[1] : undefined;
-  if (!script || !chave) return null;
+/**
+ * O trecho vem do servidor e vai parar no código da pessoa: confere a forma e
+ * remonta as tags aqui, sem copiar nada do texto recebido além da chave.
+ */
+function remontar(modo: 'barra' | 'encaixe', recebido: string): { chave: string; script: string; trecho: string } | null {
+  const [, src, chave] = TRECHO.exec(recebido.trim()) ?? [];
+  if (!src || !chave || !URL.canParse(src) || new URL(src).href !== SRC) return null;
+  const script = `<script src="${SRC}" data-site="${chave}" async></script>`;
+  return { chave, script, trecho: modo === 'encaixe' ? `<!-- no rodapé do seu site -->\n${DIV}\n\n${script}` : script };
+}
+
+/** Posição do `</footer>` quando há um só <footer> antes do `</body>`. */
+function fimDoFooter(busca: string): number | null {
+  const abre = busca.match(/<footer(?=[\s/>])/g)?.length ?? 0;
+  const fecha = busca.indexOf('</footer>');
+  if (abre !== 1 || fecha < 0 || fecha !== busca.lastIndexOf('</footer>') || fecha > busca.lastIndexOf('</body>')) return null;
+  return fecha;
+}
+
+/** `null` quando o trecho recebido não é o do rodapé do Guard. */
+export function planFooter(files: SourceFile[], modo: 'barra' | 'encaixe', recebido: string): PlanoDoRodape | null {
+  const montado = remontar(modo, recebido);
+  if (!montado) return null;
+  const { chave, script, trecho } = montado;
 
   const encaixe = modo === 'encaixe';
   const colar = encaixe ? 'Cole dentro do rodapé do site' : 'Cole antes de </body> no layout do site';
@@ -90,6 +114,14 @@ export function planFooter(files: SourceFile[], modo: 'barra' | 'encaixe', trech
 
   const ja = jaNoProjeto(files, chave);
   if (ja?.chave === 'mesma') {
+    // Era barra e virou encaixe: falta só a div, se há onde pôr.
+    if (encaixe && !temDiv) {
+      const [layout, outro] = layouts(files);
+      const fecha = layout && !outro ? fimDoFooter(marcacao(layout)) : null;
+      if (layout && fecha !== null) {
+        return { arquivo: layout.path, mudanca: 'inserido', trecho, conteudo: antesDe(layout.content, fecha, DIV), previa: [DIV] };
+      }
+    }
     return {
       arquivo: ja.arquivo, mudanca: 'ja_estava', trecho,
       ...(encaixe && !temDiv ? { onde: `Falta só o ${DIV} dentro do rodapé do site.` } : {}),
@@ -112,21 +144,22 @@ export function planFooter(files: SourceFile[], modo: 'barra' | 'encaixe', trech
   const busca = marcacao(alvo);
   const body = busca.lastIndexOf('</body>');
   let conteudo = antesDe(alvo.content, body, script);
+  const previa = [script];
   if (encaixe && !temDiv) {
-    const abre = busca.match(/<footer(?=[\s/>])/g)?.length ?? 0;
-    const fecha = busca.indexOf('</footer>');
-    if (abre !== 1 || fecha < 0 || fecha !== busca.lastIndexOf('</footer>') || fecha > body) {
+    const fecha = fimDoFooter(busca);
+    if (fecha === null) {
       return { arquivo: alvo.path, mudanca: 'manual', trecho, onde: colar };
     }
     // O rodapé vem antes do </body>: a posição dele não mudou com o script.
     conteudo = antesDe(conteudo, fecha, DIV);
+    previa.unshift(DIV);
   }
 
   const paginas = alvo.path.endsWith('.html')
     ? files.filter((f) => f !== alvo && f.path.endsWith('.html') && marcacao(f).includes('</body>')).map((f) => f.path)
     : [];
   return {
-    arquivo: alvo.path, mudanca: 'inserido', trecho, conteudo,
+    arquivo: alvo.path, mudanca: 'inserido', trecho, conteudo, previa,
     ...(paginas.length ? { onde: `As outras páginas precisam do mesmo trecho: ${paginas.join(', ')}.` } : {}),
   };
 }

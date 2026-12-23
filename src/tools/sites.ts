@@ -1,5 +1,5 @@
-import { readFile, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { isAbsolute, join, relative } from 'node:path';
 import * as z from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
 import type { Config } from '../config.ts';
@@ -64,6 +64,13 @@ function umSite(sites: SiteNoCatalogo[], site: string): SiteNoCatalogo {
     throw new SitesError(`Mais de um site com esse domínio. Informe o id: ${opcoes}.`);
   }
   return achados[0]!;
+}
+
+/** O alvo é um link, ou o caminho real dele sai da pasta do projeto. */
+async function ehLink(raiz: string, alvo: string): Promise<boolean> {
+  if ((await lstat(alvo)).isSymbolicLink()) return true;
+  const dentro = relative(await realpath(raiz), await realpath(alvo));
+  return dentro.startsWith('..') || isAbsolute(dentro);
 }
 
 /** Sem sinal primeiro, depois o banner que falta (base dos outros). Mesma ordem da tela. */
@@ -155,7 +162,7 @@ export function registerSiteTools(server: McpServer, config: Config, tokens?: To
     'guard_install_footer',
     {
       description:
-        'Põe o rodapé de confiança de um site da conta do HOC Guard no código do projeto, em project_path (o código não sai da máquina). Grava o trecho oficial no layout: antes de </body> e, no formato encaixe, também a marca dentro do <footer>. Devolve arquivo, mudanca (inserido, ja_estava ou manual), trecho e, se houver, onde. Em manual nada é gravado: cole o trecho como indicado em onde. Com dry_run, só diz o que faria. Exige guard_login.',
+        'Põe o rodapé de confiança de um site da conta do HOC Guard no código do projeto, em project_path (o código não sai da máquina). Grava o trecho oficial no layout: antes de </body> e, no formato encaixe, também a marca dentro do <footer>. Devolve arquivo, mudanca (inserido, ja_estava ou manual), trecho e, se houver, onde. Em manual nada é gravado: cole o trecho como indicado em onde. Com dry_run, só diz o que faria e, em previa, as linhas que entrariam. Exige guard_login.',
       inputSchema: z.object({ site: campoSite, project_path: z.string().min(1).describe('Pasta raiz do projeto do site.'), dry_run: z.boolean().optional() }),
       annotations: { title: 'Instalar o rodapé de confiança', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -166,27 +173,32 @@ export function registerSiteTools(server: McpServer, config: Config, tokens?: To
         }
         const { id } = umSite(await client.catalog(), site);
         const r = await client.footer(id);
-        const { files } = await collect(project_path);
         if (!r.trecho) {
           return failure(new SitesError(`Este site ainda não tem chave, por isso não há trecho para instalar. Abra o rodapé no Guard: ${client.footerLink(id)}`));
         }
+        const { files, truncated } = await collect(project_path);
         const plano = planFooter(files, r.config.modo, r.trecho);
         if (!plano) {
           return failure(new SitesError(`Não reconheci o trecho deste site. Copie pela tela do Guard: ${client.footerLink(id)}`));
         }
-        let { conteudo, ...saida } = plano;
+        let { conteudo, previa, ...saida } = plano;
         if (conteudo !== undefined) {
-          const alvo = join(project_path, saida.arquivo!);
-          // Regravar um arquivo que não é UTF-8 estragaria os acentos dele.
-          const lido = files.find((f) => f.path === saida.arquivo)!.content;
-          if (!(await readFile(alvo)).equals(Buffer.from(lido, 'utf8'))) {
-            const colar = r.config.modo === 'encaixe' ? 'dentro do rodapé do site' : 'antes de </body>';
-            saida = { ...saida, mudanca: 'manual', onde: `${saida.arquivo} não está em UTF-8: cole o trecho ${colar}, pelo seu editor.` };
-          } else if (!dry_run) {
-            await writeFile(alvo, conteudo);
+          const arquivo = saida.arquivo!;
+          const alvo = join(project_path, arquivo);
+          const colar = r.config.modo === 'encaixe' ? 'dentro do rodapé do site' : 'antes de </body>';
+          let recusa: string | undefined;
+          if (await ehLink(project_path, alvo)) {
+            recusa = 'Não alterei este arquivo porque ele é um link para outro lugar. Cole o trecho no layout.';
+          } else if (truncated) {
+            recusa = `Não alterei nada porque o projeto é grande e não li tudo: pode haver outro layout. Cole o trecho ${colar}.`;
+          } else if (!(await readFile(alvo)).equals(Buffer.from(files.find((f) => f.path === arquivo)!.content, 'utf8'))) {
+            // Regravar um arquivo que não é UTF-8 estragaria os acentos dele.
+            recusa = `${arquivo} não está em UTF-8: cole o trecho ${colar}, pelo seu editor.`;
           }
+          if (recusa) saida = { ...saida, mudanca: 'manual', onde: recusa };
+          else if (!dry_run) await writeFile(alvo, conteudo);
         }
-        return text({ ...saida, ...(dry_run ? { dry_run } : {}) });
+        return text({ ...saida, ...(dry_run ? { dry_run, ...(saida.mudanca === 'inserido' ? { previa } : {}) } : {}) });
       } catch (error) {
         return failure(error);
       }

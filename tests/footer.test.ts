@@ -1,7 +1,7 @@
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer as createHttpServer, type Server } from 'node:http';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
@@ -122,7 +122,7 @@ for (const [nome, alvo, files] of PROJETOS) {
 test('dry_run diz o que faria e não grava', async () => {
   const raiz = await projeto({ 'index.html': HTML });
   const r = (await instalar(raiz, { dry_run: true })).json();
-  assert.deepEqual(r, { arquivo: 'index.html', mudanca: 'inserido', trecho: BARRA, dry_run: true });
+  assert.deepEqual(r, { arquivo: 'index.html', mudanca: 'inserido', trecho: BARRA, dry_run: true, previa: [SCRIPT] });
   assert.equal(await ler(raiz, 'index.html'), HTML);
 });
 
@@ -260,6 +260,78 @@ test('trecho em formato desconhecido: erro que manda copiar da tela', async () =
   const r = await instalar(await projeto({ 'index.html': HTML }));
   assert.ok(r.erro);
   assert.match(r.texto, /Não reconheci o trecho.*\/privacidade\/instalar\/s1\/rodape/);
+});
+
+test('arquivo que é link para fora (ou para dentro) do projeto: manual, sem gravar, também no dry_run', async () => {
+  const fora = await projeto({ 'index.html': HTML });
+  const raiz = await projeto({ 'real/pagina.html': HTML });
+  for (const destino of [join(fora, 'index.html'), join(raiz, 'real/pagina.html')]) {
+    await rm(join(raiz, 'index.html'), { force: true });
+    await symlink(destino, join(raiz, 'index.html'));
+    for (const extra of [{ dry_run: true }, {}]) {
+      const r = (await instalar(raiz, extra)).json();
+      assert.equal(r.mudanca, 'manual');
+      assert.equal(r.trecho, BARRA);
+      assert.equal(r.onde, 'Não alterei este arquivo porque ele é um link para outro lugar. Cole o trecho no layout.');
+      assert.equal(r.previa, undefined);
+      assert.equal(await readFile(destino, 'utf8'), HTML);
+      assert.ok((await lstat(join(raiz, 'index.html'))).isSymbolicLink());
+    }
+  }
+});
+
+test('project_path que é um link para o projeto grava normalmente', async () => {
+  const real = await projeto({ 'index.html': HTML });
+  const atalho = join(await projeto({}), 'atalho');
+  await symlink(real, atalho);
+  assert.equal((await instalar(atalho)).json().mudanca, 'inserido');
+  assert.equal(vezes(await ler(real, 'index.html'), SCRIPT), 1);
+});
+
+test('trecho fora da forma do Guard: erro, e nada gravado', async () => {
+  const ruins = [
+    SCRIPT.replace('cdn.hocguard.com', 'cdn.hocguard.com.atacante.hocguard.com'),
+    SCRIPT.replace('cdn.hocguard.com', 'outro.hocguard.com'),
+    SCRIPT.replace('https:', 'http:'),
+    SCRIPT.replace('/sdk/rodape.js', '/sdk/rodape.js?x=/sdk/rodape.js'),
+    SCRIPT.replace(' async', ' onload="alert(1)" async'),
+    SCRIPT.replace(' async', ' {...globalThis.process.env} async'),
+    SCRIPT.replace('"k1"', '{process.env.SEGREDO}'),
+    SCRIPT.replace('"k1"', '"k 1"'),
+    SCRIPT.replace('"k1"', `"${'a'.repeat(65)}"`),
+    `${SCRIPT}\n${SCRIPT}`,
+    `<img src=x onerror=alert(1)>\n${SCRIPT}`,
+  ];
+  const raiz = await projeto({ 'index.html': HTML });
+  for (const trecho of ruins) {
+    rodape = { modo: 'barra', trecho };
+    const r = await instalar(raiz);
+    assert.ok(r.erro, trecho);
+    assert.match(r.texto, /Não reconheci o trecho/);
+  }
+  assert.equal(await ler(raiz, 'index.html'), HTML);
+});
+
+test('barra virou encaixe: com um só <footer> entra só a div', async () => {
+  encaixe();
+  const comScript = HTML_FOOTER.replace('  </body>', `    ${SCRIPT}\n  </body>`);
+  const raiz = await projeto({ 'index.html': comScript });
+  assert.deepEqual((await instalar(raiz, { dry_run: true })).json(), { arquivo: 'index.html', mudanca: 'inserido', trecho: ENCAIXE, dry_run: true, previa: [DIV] });
+  assert.equal((await instalar(raiz)).json().mudanca, 'inserido');
+  const depois = await ler(raiz, 'index.html');
+  assert.equal(vezes(depois, SCRIPT), 1);
+  assert.match(depois, /<div data-hoc-rodape><\/div>\n\s*<\/footer>/);
+  assert.equal((await instalar(raiz)).json().mudanca, 'ja_estava');
+});
+
+test('projeto grande demais para ler inteiro: manual em vez de inserir', async () => {
+  const muitos = Object.fromEntries(Array.from({ length: 2000 }, (_, i) => [`zz/a${i}.ts`, '']));
+  const raiz = await projeto({ 'app/layout.tsx': LAYOUT, ...muitos });
+  const r = (await instalar(raiz)).json();
+  assert.equal(r.mudanca, 'manual');
+  assert.equal(r.arquivo, 'app/layout.tsx');
+  assert.match(r.onde, /^Não alterei.*projeto é grande/);
+  assert.equal(await ler(raiz, 'app/layout.tsx'), LAYOUT);
 });
 
 test('project_path que não é pasta: erro claro', async () => {
