@@ -91,6 +91,13 @@ before(async () => {
         res.end(JSON.stringify({ device_code: 'dc', user_code: 'AAAA-BBBB', verification_uri: `${base}/auth/device`, verification_uri_complete: `${base}/auth/device?code=AAAA-BBBB`, expires_in: 900, interval: 1 }));
         return;
       }
+      if (req.url === '/oauth/device/token') {
+        // Concede o que o último pedido aceito de device code pediu.
+        const pedido = chamadas.filter((x) => x.url === '/oauth/device/code').at(-1);
+        res.writeHead(200);
+        res.end(JSON.stringify({ access_token: 'jwt', token_type: 'Bearer', expires_in: 900, scope: new URLSearchParams(pedido?.body ?? '').get('scope') }));
+        return;
+      }
       res.writeHead(404);
       res.end('{}');
     });
@@ -217,10 +224,11 @@ test('guard_login: servidor que recusa tudo de auditoria recebe, por fim, o pedi
   const r = await c.callTool({ name: 'guard_login', arguments: {} });
   assert.match(texto(r), /AAAA-BBBB/);
   const pedidos = chamadas.filter((x) => x.url === '/oauth/device/code').map((x) => new URLSearchParams(x.body).get('scope'));
-  assert.equal(pedidos.length, 3);
+  assert.equal(pedidos.length, 4);
   assert.match(pedidos[0]!, /write:gcc\.audit:tenant/);
-  assert.match(pedidos[1]!, /gcc:audit:write/);
-  assert.doesNotMatch(pedidos[2]!, /audit/);
+  assert.match(pedidos[1]!, /write:gcc\.audit:tenant/);
+  assert.match(pedidos[2]!, /gcc:audit:write/);
+  assert.doesNotMatch(pedidos[3]!, /audit/);
   await c.close();
 });
 
@@ -230,7 +238,7 @@ test('guard_login: pede os nomes canônicos de primeira', async () => {
   await c.callTool({ name: 'guard_login', arguments: {} });
   const pedidos = chamadas.filter((x) => x.url === '/oauth/device/code').map((x) => new URLSearchParams(x.body).get('scope'));
   assert.equal(pedidos.length, 1);
-  assert.equal(pedidos[0], 'scan generate read:gcc.purposes:tenant write:gcc.purposes:tenant read:gcc.policy:tenant write:gcc.policy:tenant read:gcc.audit:tenant write:gcc.audit:tenant read:workflow:tenant propose:workflow:tenant');
+  assert.equal(pedidos[0], 'scan generate read:gcc.purposes:tenant write:gcc.purposes:tenant read:gcc.policy:tenant write:gcc.policy:tenant read:gcc.audit:tenant write:gcc.audit:tenant read:gcc.sites:tenant read:workflow:tenant propose:workflow:tenant');
   await c.close();
 });
 
@@ -239,8 +247,24 @@ test('guard_login: core antigo (recusa o canônico, aceita o antigo) cai para os
   const c = await client(null);
   await c.callTool({ name: 'guard_login', arguments: {} });
   const pedidos = chamadas.filter((x) => x.url === '/oauth/device/code').map((x) => new URLSearchParams(x.body).get('scope'));
+  assert.equal(pedidos.length, 3);
+  assert.equal(pedidos[2], 'scan generate gcc:purposes:read gcc:purposes:write gcc:policy:read gcc:policy:write gcc:audit:read gcc:audit:write');
+  await c.close();
+});
+
+test('guard_login: core que recusa só o scope de sites conecta com os demais e não entra em loop', async () => {
+  recusa = /gcc\.sites/;
+  const c = await client(null);
+  await c.callTool({ name: 'guard_login', arguments: {} });
+  const pedidos = chamadas.filter((x) => x.url === '/oauth/device/code').map((x) => new URLSearchParams(x.body).get('scope')!);
   assert.equal(pedidos.length, 2);
-  assert.equal(pedidos[1], 'scan generate gcc:purposes:read gcc:purposes:write gcc:policy:read gcc:policy:write gcc:audit:read gcc:audit:write');
+  assert.equal(pedidos[1], pedidos[0]!.replace(' read:gcc.sites:tenant', ''));
+  assert.match(pedidos[1]!, /read:workflow:tenant propose:workflow:tenant/);
+  assert.match(texto(await c.callTool({ name: 'guard_login_check', arguments: {} })), /Conectado/);
+  const r = await c.callTool({ name: 'guard_list_site_sdks', arguments: {} });
+  assert.match(texto(r), /ainda não está liberado no seu login\. Veja na tela: /);
+  // Só sugere entrar de novo se a liberação for recente: sem isso o agente entraria em loop.
+  assert.match(texto(r), /Se a liberação for recente, entre de novo com guard_login\.$/);
   await c.close();
 });
 
