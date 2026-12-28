@@ -152,9 +152,12 @@ export function registerDocumentTools(server: McpServer, config: Config, tokens?
       try {
         // Variáveis do documento: só as conhecidas viram dado da empresa.
         const chavesDe = async (id: string) => new Set((await client.variables(id).catch(() => [])).map((v) => v.key));
-        // Lacuna no título ou no texto barra antes de criar: não sobra documento vazio na conta.
-        const faltando = markdownParaDocumento(`${titulo}\n${markdown}`).lacunas;
+        // Lacuna barra antes de criar: não sobra documento vazio na conta.
+        const faltando = markdownParaDocumento(markdown).lacunas;
         if (faltando.length) return lacunas(faltando);
+        // Título só na criação: num documento que já existe, colchete pode ser escolha da pessoa.
+        const noTitulo = document_id ? [] : markdownParaDocumento(titulo).lacunas;
+        if (noTitulo.length) return tituloComLacuna(noTitulo);
         if (document_id) {
           const conversao = markdownParaDocumento(markdown, await chavesDe(document_id));
           const doc = await client.saveDraft(document_id, { json_input: conversao.documento, des_titulo: titulo, ...(nome ? { des_nome: nome } : {}), expected_revision: revision! });
@@ -187,6 +190,18 @@ export function registerDocumentTools(server: McpServer, config: Config, tokens?
       }
     },
   );
+}
+
+function tituloComLacuna(lista: string[]) {
+  return {
+    content: [
+      {
+        type: 'text' as const,
+        text: `O título tem um trecho entre colchetes (${lista.join(', ')}). Se falta um dado, pergunte ao usuário; se faz parte do nome, use parênteses. Nada foi gravado.`,
+      },
+    ],
+    isError: true as const,
+  };
 }
 
 function lacunas(lista: string[]) {

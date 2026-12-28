@@ -139,14 +139,16 @@ test('texto com lacuna entre colchetes não é gravado nem cria documento', asyn
   assert.equal(chamadas.length, 0);
 });
 
-test('título com lacuna entre colchetes também não é gravado', async () => {
-  const c = await client();
-  for (const alvo of [{ tipo: 'privacy' }, { document_id: 'doc-1', revision: 6 }]) {
-    const r = await c.callTool({ name: 'guard_write_document_draft', arguments: { ...alvo, titulo: 'Política de [Nome da empresa]', markdown: '## Quem somos\nTexto qualquer aqui.' } });
-    assert.equal(erro(r), true);
-    assert.match(corpo(r), /\[Nome da empresa\].*Nada foi gravado/);
-  }
+test('título com lacuna entre colchetes não cria documento', async () => {
+  const r = await (await client()).callTool({ name: 'guard_write_document_draft', arguments: { tipo: 'privacy', titulo: 'Política de [Nome da empresa]', markdown: '## Quem somos\nTexto qualquer aqui.' } });
+  assert.equal(erro(r), true);
+  assert.match(corpo(r), /\[Nome da empresa\].*Nada foi gravado/);
   assert.equal(chamadas.length, 0);
+});
+
+test('documento que a pessoa nomeou com colchetes continua atualizável', async () => {
+  await (await client()).callTool({ name: 'guard_write_document_draft', arguments: { document_id: 'doc-1', revision: 6, titulo: 'Termos de Uso [Parceiros]', markdown: '## Quem somos\nTexto qualquer aqui.' } });
+  assert.equal(chamadas.find((c) => c.method === 'PUT')!.body.des_titulo, 'Termos de Uso [Parceiros]');
 });
 
 test('atualizar sem a revisão lida é recusado antes de chamar o Guard', async () => {
