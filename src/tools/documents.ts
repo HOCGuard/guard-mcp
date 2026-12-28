@@ -32,6 +32,15 @@ const COMO_ESCREVER = [
   'Se o produto usa APIs do Google (login, Gmail, Planilhas, Drive...), a política precisa citar cada permissão e para que serve, dizer que os dados não são vendidos nem usados para publicidade ou para treinar IA, como revogar, e trazer: "O uso e a transferência, para qualquer outro aplicativo, de informações recebidas das APIs do Google seguem a Política de Dados do Usuário dos Serviços de API do Google (https://developers.google.com/terms/api-services-user-data-policy), incluindo os requisitos de Uso Limitado."',
 ].join(' ');
 
+// No modo remoto não há código para ler, e a descrição só diz o que a ferramenta aceita.
+const FORMATO_REMOTO = [
+  'O texto é Markdown: "## Título" para cada seção, parágrafos, listas com "-", **negrito** e [link](https://...).',
+  'Dados da empresa (nome, endereço, encarregado, e-mail, telefone, site) entram como {{chave}}, com a chave que guard_get_document lista em variaveis.',
+  'Texto com lacuna entre colchetes, como [CNPJ], é recusado, e nada é gravado.',
+  'O rascunho traz só o que o usuário informou sobre o produto, sem recurso, fornecedor, país ou prazo inventado.',
+  'Política de produto que usa APIs do Google cita cada permissão, para que serve, como revogar e a declaração de Uso Limitado (https://developers.google.com/terms/api-services-user-data-policy).',
+].join(' ');
+
 function text(payload: unknown) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(payload) }] };
 }
@@ -119,7 +128,7 @@ export function registerDocumentTools(server: McpServer, config: Config, tokens?
     'guard_write_document_draft',
     {
       description:
-        `Escreve o RASCUNHO de um documento jurídico no editor do HOC Guard a partir de Markdown: cria um documento novo (tipo + título) ou substitui o texto do rascunho de um existente (document_id + revision lida em guard_get_document). Nunca publica: a pessoa revisa e publica na tela, e a versão no ar não muda até lá. Devolve o link e o que ainda falta para publicar. ${COMO_ESCREVER}${ACESSO}`,
+        `Escreve o RASCUNHO de um documento jurídico no editor do HOC Guard a partir de Markdown: cria um documento novo (tipo + título) ou substitui o texto do rascunho de um existente (document_id + revision lida em guard_get_document). Nunca publica: a pessoa revisa e publica na tela, e a versão no ar não muda até lá. Devolve o link e o que ainda falta para publicar. ${config.remote ? FORMATO_REMOTO : COMO_ESCREVER}${config.remote ? exigeLogin(config, true) : ACESSO}`,
       inputSchema: z
         .object({
           document_id: z.string().min(1).max(64).optional().describe('Documento existente. Sem ele, cria um novo do tipo informado.'),

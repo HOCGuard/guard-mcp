@@ -57,6 +57,11 @@ export interface Config {
 /** Como pedir login de novo no modo remoto: quem conecta é o assistente. */
 export const RECONECTE = 'Reconecte o Guard no seu assistente.';
 
+/** Primeiro passo de quem ficou sem permissão. "Antes desta versão" só existe no pacote. */
+export function refazerLogin(login: string): string {
+  return login === RECONECTE ? login : `Se você entrou antes desta versão, ${login}`;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     apiUrl: (env['GUARD_API_URL'] ?? DEFAULT_API_URL).replace(/\/$/, ''),

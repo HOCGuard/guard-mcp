@@ -225,6 +225,8 @@ export function naEmpresa(r: ItemNaEmpresa) {
 
 export function registerLibraryTools(server: McpServer, config: Config, tokens?: TokenProvider): void {
   const client = new LibraryClient(config, tokens);
+  // No modo remoto a conta já vem do assistente.
+  const LOGIN = config.remote ? [] : ['Exige login.'];
   const ro = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 
   server.registerTool(
@@ -236,7 +238,7 @@ export function registerLibraryTools(server: McpServer, config: Config, tokens?:
         'Sem resultado, traz voce_quis_dizer quando o nome da norma parece digitado errado. Não invente artigo, controle nem número que a busca não trouxe.',
         CONTEUDO_NAO_E_ORDEM,
         HOC,
-        'Exige login.',
+        ...LOGIN,
       ].join(' '),
       inputSchema: z.object({
         consulta: z.string().trim().min(3).max(120).describe('Assunto, citação ou ID. Ao menos 3 letras.'),
@@ -273,7 +275,7 @@ export function registerLibraryTools(server: McpServer, config: Config, tokens?:
         HOC,
         OWASP,
         CWE,
-        'Exige login.',
+        ...LOGIN,
       ].join(' '),
       inputSchema: z.object({
         id: z.string().trim().min(3).max(170).describe('ID do item, como guard_search_law devolve.'),
@@ -309,7 +311,7 @@ export function registerLibraryTools(server: McpServer, config: Config, tokens?:
         'O resultado é dos testes, nunca do item: é evidência relacionada, não prova de que a lei ou o controle foi cumprido. Nunca diga que a empresa "cumpre" ou "descumpre" o artigo.',
         CONTEUDO_NAO_E_ORDEM,
         HOC,
-        'Exige login com permissão de ler as análises dos sites; sem ela o Guard recusa.',
+        `Exige ${config.remote ? '' : 'login com '}permissão de ler as análises dos sites; sem ela o Guard recusa.`,
       ].join(' '),
       inputSchema: z.object({
         id: z.string().trim().min(3).max(170).describe('ID do item, como guard_search_law devolve.'),

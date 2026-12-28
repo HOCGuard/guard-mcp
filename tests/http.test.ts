@@ -4,8 +4,11 @@ import { createServer as createNodeServer, request as httpRequest, type Server }
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { AutomationsClient } from '../src/automations-client.ts';
+import { loadConfig } from '../src/config.ts';
 import { clientIp, createHttpApp, ExpiringMap, ipRateKey, loadHttpConfig, RateLimiter, tokenFitsResource, type HttpApp } from '../src/http.ts';
 import { coreOnlyFetch, CoreOnlyError, REMOTE_SCOPES, REMOTE_TOOL_SCOPES, type RemoteRequestScope } from '../src/remote.ts';
+import { SitesClient } from '../src/sites-client.ts';
 
 // Core falso: grava o que chega (com o Authorization) e responde pela rota do teste.
 type Chamada = { method: string; url: string; auth: string | undefined; servico: unknown };
@@ -163,7 +166,11 @@ test('remoto: nada do que o servidor anuncia cita ferramenta que ele não tem', 
   const instrucoes = c.getInstructions() ?? '';
   assert.match(instrucoes, /guard_scan_site/);
   assert.deepEqual(citadas(instrucoes), []);
-  for (const code of ['tracker-sem-consentimento', 'form-sem-consentimento', 'transferencia-internacional', 'sem-link-politica']) {
+  // Os códigos vêm da própria ferramenta: código novo sem versão remota falha aqui.
+  const lista = await c.callTool({ name: 'guard_explain', arguments: {} });
+  const { codes } = JSON.parse((lista.content as Array<{ text: string }>)[0]!.text) as { codes: string[] };
+  assert.ok(codes.length >= 4);
+  for (const code of codes) {
     const r = await c.callTool({ name: 'guard_explain', arguments: { finding_code: code } });
     assert.match(JSON.stringify(r.content), /comoCorrigir/);
     assert.deepEqual(citadas(JSON.stringify(r.content)), [], code);
@@ -555,12 +562,23 @@ test('remoto: mensagens de erro não mandam rodar guard_login', async () => {
   for (const [name, args] of [
     ['guard_list_documents', {}],
     ['guard_get_scan_status', { scan_id: 'gcc:01ABC' }],
+    ['guard_list_purposes', {}],
+    ['guard_search_law', { consulta: 'consentimento' }],
   ] as const) {
     const r = await c.callTool({ name, arguments: args });
     assert.doesNotMatch(JSON.stringify(r.content), /guard_login/, name);
     assert.match(JSON.stringify(r.content), /Reconecte o Guard no seu assistente/, name);
+    assert.doesNotMatch(JSON.stringify(r.content), /antes desta versão/, name);
   }
   await c.close();
+});
+
+test('remoto: automações e sites sem conexão mandam reconectar, não rodar guard_login', async () => {
+  const config = { ...loadConfig({}), remote: true };
+  const semToken = { currentToken: async () => null, forceRefresh: async () => null };
+  for (const pedido of [() => new AutomationsClient(config, semToken).list(), () => new SitesClient(config, semToken).catalog()]) {
+    await assert.rejects(pedido(), (e: Error) => /Reconecte o Guard no seu assistente/.test(e.message) && !/guard_login/.test(e.message));
+  }
 });
 
 test('mapa com prazo: teto rígido descarta o mais antigo', () => {

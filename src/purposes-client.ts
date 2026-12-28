@@ -1,5 +1,5 @@
 import type { Config } from './config.ts';
-import { DEFAULT_AUTH_URL, RECONECTE } from './config.ts';
+import { DEFAULT_AUTH_URL, RECONECTE, refazerLogin } from './config.ts';
 import { resolveCredentialsPath, loadCredentials } from './credentials.ts';
 import { createTokenProvider, type TokenProvider } from './auth/session.ts';
 
@@ -233,8 +233,8 @@ export class PurposesClient {
 
 function missingScopeMessage(scope: string, login: string): string {
   return scope === PURPOSES_WRITE_SCOPE
-    ? `Seu login não permite editar finalidades. Se você entrou antes desta versão, ${login} Se já fez isso, o papel da sua conta no Guard não permite editar finalidades: peça a um administrador.`
-    : `Seu login não permite consultar finalidades. Se você entrou antes desta versão, ${login} Se já fez isso, o papel da sua conta no Guard não dá acesso às finalidades: peça a um administrador.`;
+    ? `Seu login não permite editar finalidades. ${refazerLogin(login)} Se já fez isso, o papel da sua conta no Guard não permite editar finalidades: peça a um administrador.`
+    : `Seu login não permite consultar finalidades. ${refazerLogin(login)} Se já fez isso, o papel da sua conta no Guard não dá acesso às finalidades: peça a um administrador.`;
 }
 
 // Erros RFC 7807 com type = urn:hoc:error:<...>:<code>. `code` fica só com o
