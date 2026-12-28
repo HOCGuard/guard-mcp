@@ -91,7 +91,7 @@ function payload(result: unknown) {
 test('expõe exatamente as ferramentas de varredura e de geração', async () => {
   const c = await client();
   const { tools } = await c.listTools();
-  assert.deepEqual(tools.map(t => t.name).sort(), ['guard_add_consent_point', 'guard_cancel_automation_proposal', 'guard_cancel_purpose_draft', 'guard_check_automation', 'guard_check_compliance', 'guard_check_document', 'guard_cite_law', 'guard_create_banner', 'guard_create_purpose', 'guard_explain', 'guard_generate_cookie_banner', 'guard_generate_policy', 'guard_get_automation', 'guard_get_document', 'guard_get_purpose', 'guard_get_scan_results', 'guard_get_scan_status', 'guard_law_in_company', 'guard_list_automation_proposals', 'guard_list_automations', 'guard_list_documents', 'guard_list_purposes', 'guard_login', 'guard_login_check', 'guard_logout', 'guard_make_compliant', 'guard_propose_automation', 'guard_scan_site', 'guard_search_law', 'guard_search_steps', 'guard_update_purpose', 'guard_write_document_draft']);
+  assert.deepEqual(tools.map(t => t.name).sort(), ['guard_add_consent_point', 'guard_cancel_automation_proposal', 'guard_cancel_purpose_draft', 'guard_check_automation', 'guard_check_compliance', 'guard_check_document', 'guard_cite_law', 'guard_create_banner', 'guard_create_purpose', 'guard_explain', 'guard_generate_cookie_banner', 'guard_generate_policy', 'guard_get_automation', 'guard_get_document', 'guard_get_footer', 'guard_get_purpose', 'guard_get_scan_results', 'guard_get_scan_status', 'guard_install_footer', 'guard_law_in_company', 'guard_list_automation_proposals', 'guard_list_automations', 'guard_list_documents', 'guard_list_purposes', 'guard_list_site_sdks', 'guard_login', 'guard_login_check', 'guard_logout', 'guard_make_compliant', 'guard_propose_automation', 'guard_scan_site', 'guard_search_law', 'guard_search_steps', 'guard_update_purpose', 'guard_write_document_draft']);
   await c.close();
 });
 
@@ -100,10 +100,11 @@ test('toda ferramenta declara as anotações que o cliente usa para decidir apro
   const { tools } = await c.listTools();
   // Quem escreve algo (servidor ou disco) tem que dizer, para o cliente pedir aprovação.
   // guard_login* e guard_logout gravam/apagam estado local em ~/.hocguard.
+  // guard_install_footer grava o trecho no projeto.
   // As de finalidade gravam rascunho na conta; só o cancelamento apaga.
   // Escrever rascunho de documento substitui o texto do rascunho: conta como apagar.
   // Propor automação e desistir da proposta gravam na conta, mas não apagam nada.
-  const escrevem = new Set(['guard_create_banner', 'guard_login', 'guard_login_check', 'guard_logout', 'guard_create_purpose', 'guard_update_purpose', 'guard_cancel_purpose_draft', 'guard_write_document_draft', 'guard_propose_automation', 'guard_cancel_automation_proposal']);
+  const escrevem = new Set(['guard_create_banner', 'guard_login', 'guard_login_check', 'guard_logout', 'guard_create_purpose', 'guard_update_purpose', 'guard_cancel_purpose_draft', 'guard_write_document_draft', 'guard_propose_automation', 'guard_cancel_automation_proposal', 'guard_install_footer']);
   const apagam = new Set(['guard_cancel_purpose_draft', 'guard_write_document_draft']);
   for (const tool of tools) {
     assert.equal(tool.annotations?.readOnlyHint, !escrevem.has(tool.name), `${tool.name} com readOnlyHint errado`);
