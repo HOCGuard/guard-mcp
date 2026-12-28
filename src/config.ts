@@ -57,6 +57,11 @@ export interface Config {
 /** Como pedir login de novo no modo remoto: quem conecta é o assistente. */
 export const RECONECTE = 'Reconecte o Guard no seu assistente.';
 
+/** Primeiro passo de quem ficou sem permissão. "Antes desta versão" só existe no pacote. */
+export function refazerLogin(login: string): string {
+  return login === RECONECTE ? login : `Se você entrou antes desta versão, ${login}`;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     apiUrl: (env['GUARD_API_URL'] ?? DEFAULT_API_URL).replace(/\/$/, ''),
@@ -71,4 +76,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     homeDir: env['GUARD_HOME'],
     scanViaCore: env['GUARD_SCAN_VIA_CORE'] === undefined ? true : env['GUARD_SCAN_VIA_CORE'] !== '0' && env['GUARD_SCAN_VIA_CORE'] !== 'false',
   };
+}
+
+/**
+ * Fim da descrição das ferramentas da conta. No modo remoto a conta já vem do
+ * assistente, e guard_login não existe: a descrição não pode mandar chamar.
+ */
+export function exigeLogin(config: Pick<Config, 'remote'>, edicao = false): string {
+  if (config.remote) return edicao ? ' Exige permissão de edição na conta.' : '';
+  return edicao ? ' Exige guard_login com permissão de edição.' : ' Exige guard_login.';
 }

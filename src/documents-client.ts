@@ -1,6 +1,6 @@
 import type { Config } from './config.ts';
 import { hasScope, parseScopes } from './scopes.ts';
-import { DEFAULT_AUTH_URL, RECONECTE } from './config.ts';
+import { DEFAULT_AUTH_URL, RECONECTE, refazerLogin } from './config.ts';
 import { resolveCredentialsPath, loadCredentials } from './credentials.ts';
 import { createTokenProvider, type TokenProvider } from './auth/session.ts';
 import type { DocumentoDoEditor } from './generate/documento.ts';
@@ -157,7 +157,7 @@ export class DocumentsClient {
 
 function semPermissao(scope: string, login: string): string {
   const acao = scope === DOCUMENTS_WRITE_SCOPE ? 'escrever rascunhos de documentos' : 'consultar documentos';
-  return `Seu login não permite ${acao}. Se você entrou antes desta versão, ${login} Se já fez isso, o papel da sua conta no Guard não permite: peça a um administrador.`;
+  return `Seu login não permite ${acao}. ${refazerLogin(login)} Se já fez isso, o papel da sua conta no Guard não permite: peça a um administrador.`;
 }
 
 function erroHttp(status: number, body: string, scope: string, login: string): DocumentsError {

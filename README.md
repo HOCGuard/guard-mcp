@@ -216,8 +216,6 @@ O agente nunca publica, ativa nem executa automações. Fluxo:
 Precisa das permissões `read:workflow:tenant` e `propose:workflow:tenant` (já pedidas por
 `guard_login`; quem entrou antes roda `guard_login` de novo) e de automações liberadas para a empresa.
 
-> Publicar esta versão só depois que a migration 281 do hoc-core estiver em produção.
-
 ## Finalidades
 
 Com login (`guard_login`), o agente consulta e propõe as finalidades de tratamento de dados da sua
@@ -273,6 +271,23 @@ Desligada por padrão. Com `GUARD_TELEMETRY=1`, cada chamada de ferramenta envia
 contagem de achados, a nota e o nome do agente, mais um id de instalação aleatório. **Nunca** código,
 caminho de arquivo, URL varrida, nome de projeto ou dado pessoal. Falha no envio nunca afeta a
 ferramenta. O contrato está em `src/telemetry.ts` e é recusado no servidor se vier com campo a mais.
+
+## Usar no Claude, sem instalar
+
+No Claude (web ou computador), abra **Conectores**, adicione um conector personalizado e cole:
+
+```text
+https://mcp.hocguard.com
+```
+
+Entre na sua conta do HOC Guard e confirme. Precisa de uma conta e, para analisar um site, do domínio
+verificado nela. Depois, peça:
+
+- "Analise o site da minha empresa e me diga o que corrigir primeiro."
+- "Liste as minhas finalidades e mostre quais ainda são rascunho."
+- "Escreva um rascunho da política de privacidade da minha empresa."
+
+O conector não lê o código do seu projeto. Para isso, use o [pacote](#instalar) no seu agente de código.
 
 ## Modo HTTP (MCP remoto)
 
@@ -359,6 +374,12 @@ npm install
 npm run build
 npm test
 ```
+
+## Suporte e segurança
+
+Dúvida ou problema: contato@grupohoc.com.br ou uma [issue](https://github.com/HOCGuard/guard-mcp/issues).
+Falha de segurança: veja [SECURITY.md](./SECURITY.md).
+[Política de privacidade](https://hocguard.com/politica-de-privacidade).
 
 ## Licença
 

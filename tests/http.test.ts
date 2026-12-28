@@ -4,8 +4,11 @@ import { createServer as createNodeServer, request as httpRequest, type Server }
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { AutomationsClient } from '../src/automations-client.ts';
+import { loadConfig } from '../src/config.ts';
 import { clientIp, createHttpApp, ExpiringMap, ipRateKey, loadHttpConfig, RateLimiter, tokenFitsResource, type HttpApp } from '../src/http.ts';
 import { coreOnlyFetch, CoreOnlyError, REMOTE_SCOPES, REMOTE_TOOL_SCOPES, type RemoteRequestScope } from '../src/remote.ts';
+import { SitesClient } from '../src/sites-client.ts';
 
 // Core falso: grava o que chega (com o Authorization) e responde pela rota do teste.
 type Chamada = { method: string; url: string; auth: string | undefined; servico: unknown };
@@ -152,6 +155,48 @@ test('lista só as ferramentas remotas (sem as locais nem as de login) na 2026-0
   assert.deepEqual(nomes, Object.keys(REMOTE_TOOL_SCOPES).sort());
   for (const local of LOCAIS) assert.ok(!nomes.includes(local), local);
   await c.close();
+});
+
+test('remoto: nada do que o servidor anuncia cita ferramenta que ele não tem', async () => {
+  const { c } = await cliente(jwt('tok-textos'));
+  const { tools } = await c.listTools();
+  const remotas = new Set(Object.keys(REMOTE_TOOL_SCOPES));
+  const citadas = (t: string) => [...t.matchAll(/guard_[a-z][a-z_]*[a-z]/g)].map((m) => m[0]).filter((n) => !remotas.has(n));
+  for (const t of tools) assert.deepEqual(citadas(JSON.stringify(t)), [], t.name);
+  // O conector não lê código, e a declaração exigida pelo Google vai inteira.
+  assert.ok(tools.every((t) => !/(no|do|seu) código/.test(JSON.stringify(t))));
+  assert.match(tools.find((t) => t.name === 'guard_write_document_draft')!.description ?? '', /treinar IA.*requisitos de Uso Limitado/);
+  const instrucoes = c.getInstructions() ?? '';
+  assert.match(instrucoes, /guard_scan_site/);
+  assert.deepEqual(citadas(instrucoes), []);
+  // Os códigos vêm da própria ferramenta: código novo sem versão remota falha aqui.
+  const lista = await c.callTool({ name: 'guard_explain', arguments: {} });
+  const { codes } = JSON.parse((lista.content as Array<{ text: string }>)[0]!.text) as { codes: string[] };
+  assert.ok(codes.length >= 4);
+  for (const code of codes) {
+    const r = await c.callTool({ name: 'guard_explain', arguments: { finding_code: code } });
+    assert.match(JSON.stringify(r.content), /comoCorrigir/);
+    assert.deepEqual(citadas(JSON.stringify(r.content)), [], code);
+  }
+  await c.close();
+});
+
+test('remoto: toda ferramenta tem título e diz se só lê ou se muda dados', async () => {
+  const { c } = await cliente(jwt('tok-anotacoes'));
+  const { tools } = await c.listTools();
+  for (const t of tools) {
+    assert.ok(t.name.length <= 64, t.name);
+    assert.ok(t.annotations?.title, `${t.name} sem título`);
+    assert.notEqual(t.annotations?.readOnlyHint === true, t.annotations?.destructiveHint === true, `${t.name}: marque uma das duas`);
+  }
+  await c.close();
+});
+
+test('remoto: quem lê sites pede também scan, senão o Guard não oferece a permissão', () => {
+  for (const [nome, escopos] of Object.entries(REMOTE_TOOL_SCOPES)) {
+    if (escopos.some((e) => /gcc\.(audit|sites):/.test(e))) assert.ok(escopos.includes('scan'), nome);
+  }
+  assert.ok(REMOTE_SCOPES.includes('scan'));
 });
 
 test('cliente 2025 (legado, sem estado) também lista as remotas', async () => {
@@ -527,12 +572,23 @@ test('remoto: mensagens de erro não mandam rodar guard_login', async () => {
   for (const [name, args] of [
     ['guard_list_documents', {}],
     ['guard_get_scan_status', { scan_id: 'gcc:01ABC' }],
+    ['guard_list_purposes', {}],
+    ['guard_search_law', { consulta: 'consentimento' }],
   ] as const) {
     const r = await c.callTool({ name, arguments: args });
     assert.doesNotMatch(JSON.stringify(r.content), /guard_login/, name);
     assert.match(JSON.stringify(r.content), /Reconecte o Guard no seu assistente/, name);
+    assert.doesNotMatch(JSON.stringify(r.content), /antes desta versão/, name);
   }
   await c.close();
+});
+
+test('remoto: automações e sites sem conexão mandam reconectar, não rodar guard_login', async () => {
+  const config = { ...loadConfig({}), remote: true };
+  const semToken = { currentToken: async () => null, forceRefresh: async () => null };
+  for (const pedido of [() => new AutomationsClient(config, semToken).list(), () => new SitesClient(config, semToken).catalog()]) {
+    await assert.rejects(pedido(), (e: Error) => /Reconecte o Guard no seu assistente/.test(e.message) && !/guard_login/.test(e.message));
+  }
 });
 
 test('mapa com prazo: teto rígido descarta o mais antigo', () => {

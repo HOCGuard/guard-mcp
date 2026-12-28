@@ -1,6 +1,6 @@
 import * as z from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
-import type { Config } from '../config.ts';
+import { exigeLogin, type Config } from '../config.ts';
 import type { TokenProvider } from '../auth/session.ts';
 import { DOCUMENT_TYPES, DocumentsClient, DocumentsError, idDe, type LegalDocument } from '../documents-client.ts';
 import { markdownParaDocumento } from '../generate/documento.ts';
@@ -22,6 +22,10 @@ const TIPO_LABEL: Record<string, string> = {
   direitos: 'Canal de direitos',
 };
 
+// A declaração que o Google exige na política de quem usa as APIs dele: sai inteira nos dois modos.
+const USO_LIMITADO =
+  '"O uso e a transferência, para qualquer outro aplicativo, de informações recebidas das APIs do Google seguem a Política de Dados do Usuário dos Serviços de API do Google (https://developers.google.com/terms/api-services-user-data-policy), incluindo os requisitos de Uso Limitado."';
+
 // O que um bom rascunho precisa: vai na descrição para o agente escrever certo
 // de primeira (é o mesmo critério que o HOC AI do editor segue).
 const COMO_ESCREVER = [
@@ -29,7 +33,16 @@ const COMO_ESCREVER = [
   'Dados da empresa (nome, endereço, encarregado, e-mail, telefone, site) entram como {{chave}}, com a chave que guard_get_document lista em variaveis; nunca escreva o valor nem invente um dado.',
   'NUNCA deixe lacuna entre colchetes como [CNPJ]: o Guard não publica com ela. Se falta um dado, pergunte ao usuário ou deixe a frase de fora.',
   'Escreva só o que o produto faz de verdade (o usuário diz, ou está no código que você leu): sem recurso, integração, fornecedor, país ou prazo inventado.',
-  'Se o produto usa APIs do Google (login, Gmail, Planilhas, Drive...), a política precisa citar cada permissão e para que serve, dizer que os dados não são vendidos nem usados para publicidade ou para treinar IA, como revogar, e trazer: "O uso e a transferência, para qualquer outro aplicativo, de informações recebidas das APIs do Google seguem a Política de Dados do Usuário dos Serviços de API do Google (https://developers.google.com/terms/api-services-user-data-policy), incluindo os requisitos de Uso Limitado."',
+  `Se o produto usa APIs do Google (login, Gmail, Planilhas, Drive...), a política precisa citar cada permissão e para que serve, dizer que os dados não são vendidos nem usados para publicidade ou para treinar IA, como revogar, e trazer: ${USO_LIMITADO}`,
+].join(' ');
+
+// No modo remoto não há código para ler, e a descrição só diz o que a ferramenta aceita.
+const FORMATO_REMOTO = [
+  'O texto é Markdown: "## Título" para cada seção, parágrafos, listas com "-", **negrito** e [link](https://...).',
+  'Dados da empresa (nome, endereço, encarregado, e-mail, telefone, site) entram como {{chave}}, com a chave que guard_get_document lista em variaveis.',
+  'Texto com lacuna entre colchetes, como [CNPJ], é recusado, e nada é gravado.',
+  'O rascunho traz só o que o usuário informou sobre o produto, sem recurso, fornecedor, país ou prazo inventado.',
+  `Política de produto que usa APIs do Google (login, Gmail, Planilhas, Drive...) cita cada permissão, para que serve e como revogar, diz que os dados não são vendidos nem usados para publicidade ou para treinar IA, e traz: ${USO_LIMITADO}`,
 ].join(' ');
 
 function text(payload: unknown) {
@@ -69,12 +82,13 @@ async function pendencias(client: DocumentsClient, id: string): Promise<{ pronto
 
 export function registerDocumentTools(server: McpServer, config: Config, tokens?: TokenProvider): void {
   const client = new DocumentsClient(config, tokens);
+  const ACESSO = exigeLogin(config);
 
   server.registerTool(
     'guard_list_documents',
     {
       description:
-        'Lista os documentos jurídicos da conta do HOC Guard (política de privacidade, termos de uso, política de cookies, documentos livres), com a situação de cada um (rascunho, publicado) e o link da tela. Use antes de escrever, para atualizar o documento certo em vez de criar outro. Exige guard_login.',
+        `Lista os documentos jurídicos da conta do HOC Guard (política de privacidade, termos de uso, política de cookies, documentos livres), com a situação de cada um (rascunho, publicado) e o link da tela. Use antes de escrever, para atualizar o documento certo em vez de criar outro.${ACESSO}`,
       inputSchema: z.object({
         tipo: z.enum([...DOCUMENT_TYPES, 'direitos']).optional().describe('privacy, terms, cookies, subprocessadores, terceiros, custom ou direitos.'),
       }),
@@ -94,7 +108,7 @@ export function registerDocumentTools(server: McpServer, config: Config, tokens?
     'guard_get_document',
     {
       description:
-        'Lê um documento jurídico da conta: título, situação, as seções que já tem, a revisão atual (passe-a em guard_write_document_draft) e as variáveis do documento (dados da empresa que entram no texto como {{chave}}; as vazias a pessoa preenche na tela). Exige guard_login.',
+        `Lê um documento jurídico da conta: título, situação, as seções que já tem, a revisão atual (passe-a em guard_write_document_draft) e as variáveis do documento (dados da empresa que entram no texto como {{chave}}; as vazias a pessoa preenche na tela).${ACESSO}`,
       inputSchema: z.object({ document_id: z.string().min(1).max(64) }),
       annotations: { title: 'Ler documento', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -118,7 +132,7 @@ export function registerDocumentTools(server: McpServer, config: Config, tokens?
     'guard_write_document_draft',
     {
       description:
-        `Escreve o RASCUNHO de um documento jurídico no editor do HOC Guard a partir de Markdown: cria um documento novo (tipo + título) ou substitui o texto do rascunho de um existente (document_id + revision lida em guard_get_document). Nunca publica: a pessoa revisa e publica na tela, e a versão no ar não muda até lá. Devolve o link e o que ainda falta para publicar. ${COMO_ESCREVER} Exige guard_login.`,
+        `Escreve o RASCUNHO de um documento jurídico no editor do HOC Guard a partir de Markdown: cria um documento novo (tipo + título) ou substitui o texto do rascunho de um existente (document_id + revision lida em guard_get_document). Nunca publica: a pessoa revisa e publica na tela, e a versão no ar não muda até lá. Devolve o link e o que ainda falta para publicar. ${config.remote ? FORMATO_REMOTO : COMO_ESCREVER}${config.remote ? exigeLogin(config, true) : ACESSO}`,
       inputSchema: z
         .object({
           document_id: z.string().min(1).max(64).optional().describe('Documento existente. Sem ele, cria um novo do tipo informado.'),
@@ -138,14 +152,17 @@ export function registerDocumentTools(server: McpServer, config: Config, tokens?
       try {
         // Variáveis do documento: só as conhecidas viram dado da empresa.
         const chavesDe = async (id: string) => new Set((await client.variables(id).catch(() => [])).map((v) => v.key));
+        // Lacuna barra antes de criar: não sobra documento vazio na conta.
+        const faltando = markdownParaDocumento(markdown).lacunas;
+        if (faltando.length) return lacunas(faltando);
+        // Título só na criação: num documento que já existe, colchete pode ser escolha da pessoa.
+        const noTitulo = document_id ? [] : markdownParaDocumento(titulo).lacunas;
+        if (noTitulo.length) return tituloComLacuna(noTitulo);
         if (document_id) {
           const conversao = markdownParaDocumento(markdown, await chavesDe(document_id));
-          if (conversao.lacunas.length) return lacunas(conversao.lacunas);
           const doc = await client.saveDraft(document_id, { json_input: conversao.documento, des_titulo: titulo, ...(nome ? { des_nome: nome } : {}), expected_revision: revision! });
           return text({ ...resumo(client, doc), criado: false, secoes: conversao.secoes, variaveis_desconhecidas: conversao.variaveisDesconhecidas, ...(await pendencias(client, document_id)), aviso: PUBLICAR });
         }
-        // Lacuna barra antes de criar: não sobra documento vazio na conta.
-        if (markdownParaDocumento(markdown).lacunas.length) return lacunas(markdownParaDocumento(markdown).lacunas);
         const criado = await client.create(tipo!, titulo, nome);
         const id = idDe(criado);
         const conversao = markdownParaDocumento(markdown, await chavesDe(id));
@@ -161,7 +178,7 @@ export function registerDocumentTools(server: McpServer, config: Config, tokens?
     'guard_check_document',
     {
       description:
-        'Confere o que ainda falta para publicar um documento (o mesmo checklist da tela do Guard): seções em aberto, lacunas, dados da empresa vazios, sugestões pendentes, aprovação. Exige guard_login.',
+        `Confere o que ainda falta para publicar um documento (o mesmo checklist da tela do Guard): seções em aberto, lacunas, dados da empresa vazios, sugestões pendentes, aprovação.${ACESSO}`,
       inputSchema: z.object({ document_id: z.string().min(1).max(64) }),
       annotations: { title: 'Conferir documento', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -173,6 +190,18 @@ export function registerDocumentTools(server: McpServer, config: Config, tokens?
       }
     },
   );
+}
+
+function tituloComLacuna(lista: string[]) {
+  return {
+    content: [
+      {
+        type: 'text' as const,
+        text: `O título tem um trecho entre colchetes (${lista.join(', ')}). Se falta um dado, pergunte ao usuário; se faz parte do nome, use parênteses. Nada foi gravado.`,
+      },
+    ],
+    isError: true as const,
+  };
 }
 
 function lacunas(lista: string[]) {

@@ -1,6 +1,6 @@
 import type { Config } from './config.ts';
 import { hasScope, parseScopes } from './scopes.ts';
-import { DEFAULT_AUTH_URL, RECONECTE } from './config.ts';
+import { DEFAULT_AUTH_URL, RECONECTE, refazerLogin } from './config.ts';
 import { resolveCredentialsPath, loadCredentials } from './credentials.ts';
 import { createTokenProvider, type TokenProvider } from './auth/session.ts';
 
@@ -205,7 +205,7 @@ export class LibraryClient {
 
 function semPermissao(scopes: readonly string[] | null, login: string): string {
   const acao = scopes?.length === 1 && scopes[0] === LIBRARY_COMPANY_SCOPE ? 'ler o resultado das análises dos sites da empresa' : 'consultar a biblioteca de leis';
-  return `Seu login não permite ${acao}. Se você entrou antes desta versão, ${login} Se já fez isso, o papel da sua conta no Guard não permite: peça a um administrador.`;
+  return `Seu login não permite ${acao}. ${refazerLogin(login)} Se já fez isso, o papel da sua conta no Guard não permite: peça a um administrador.`;
 }
 
 function erroHttp(status: number, body: string, scopes: readonly string[] | null, login: string): LibraryError {
