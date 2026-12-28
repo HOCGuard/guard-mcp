@@ -22,6 +22,10 @@ const TIPO_LABEL: Record<string, string> = {
   direitos: 'Canal de direitos',
 };
 
+// A declaração que o Google exige na política de quem usa as APIs dele: sai inteira nos dois modos.
+const USO_LIMITADO =
+  '"O uso e a transferência, para qualquer outro aplicativo, de informações recebidas das APIs do Google seguem a Política de Dados do Usuário dos Serviços de API do Google (https://developers.google.com/terms/api-services-user-data-policy), incluindo os requisitos de Uso Limitado."';
+
 // O que um bom rascunho precisa: vai na descrição para o agente escrever certo
 // de primeira (é o mesmo critério que o HOC AI do editor segue).
 const COMO_ESCREVER = [
@@ -29,7 +33,7 @@ const COMO_ESCREVER = [
   'Dados da empresa (nome, endereço, encarregado, e-mail, telefone, site) entram como {{chave}}, com a chave que guard_get_document lista em variaveis; nunca escreva o valor nem invente um dado.',
   'NUNCA deixe lacuna entre colchetes como [CNPJ]: o Guard não publica com ela. Se falta um dado, pergunte ao usuário ou deixe a frase de fora.',
   'Escreva só o que o produto faz de verdade (o usuário diz, ou está no código que você leu): sem recurso, integração, fornecedor, país ou prazo inventado.',
-  'Se o produto usa APIs do Google (login, Gmail, Planilhas, Drive...), a política precisa citar cada permissão e para que serve, dizer que os dados não são vendidos nem usados para publicidade ou para treinar IA, como revogar, e trazer: "O uso e a transferência, para qualquer outro aplicativo, de informações recebidas das APIs do Google seguem a Política de Dados do Usuário dos Serviços de API do Google (https://developers.google.com/terms/api-services-user-data-policy), incluindo os requisitos de Uso Limitado."',
+  `Se o produto usa APIs do Google (login, Gmail, Planilhas, Drive...), a política precisa citar cada permissão e para que serve, dizer que os dados não são vendidos nem usados para publicidade ou para treinar IA, como revogar, e trazer: ${USO_LIMITADO}`,
 ].join(' ');
 
 // No modo remoto não há código para ler, e a descrição só diz o que a ferramenta aceita.
@@ -38,7 +42,7 @@ const FORMATO_REMOTO = [
   'Dados da empresa (nome, endereço, encarregado, e-mail, telefone, site) entram como {{chave}}, com a chave que guard_get_document lista em variaveis.',
   'Texto com lacuna entre colchetes, como [CNPJ], é recusado, e nada é gravado.',
   'O rascunho traz só o que o usuário informou sobre o produto, sem recurso, fornecedor, país ou prazo inventado.',
-  'Política de produto que usa APIs do Google cita cada permissão, para que serve, como revogar e a declaração de Uso Limitado (https://developers.google.com/terms/api-services-user-data-policy).',
+  `Política de produto que usa APIs do Google (login, Gmail, Planilhas, Drive...) cita cada permissão, para que serve e como revogar, diz que os dados não são vendidos nem usados para publicidade ou para treinar IA, e traz: ${USO_LIMITADO}`,
 ].join(' ');
 
 function text(payload: unknown) {
@@ -148,14 +152,14 @@ export function registerDocumentTools(server: McpServer, config: Config, tokens?
       try {
         // Variáveis do documento: só as conhecidas viram dado da empresa.
         const chavesDe = async (id: string) => new Set((await client.variables(id).catch(() => [])).map((v) => v.key));
+        // Lacuna no título ou no texto barra antes de criar: não sobra documento vazio na conta.
+        const faltando = markdownParaDocumento(`${titulo}\n${markdown}`).lacunas;
+        if (faltando.length) return lacunas(faltando);
         if (document_id) {
           const conversao = markdownParaDocumento(markdown, await chavesDe(document_id));
-          if (conversao.lacunas.length) return lacunas(conversao.lacunas);
           const doc = await client.saveDraft(document_id, { json_input: conversao.documento, des_titulo: titulo, ...(nome ? { des_nome: nome } : {}), expected_revision: revision! });
           return text({ ...resumo(client, doc), criado: false, secoes: conversao.secoes, variaveis_desconhecidas: conversao.variaveisDesconhecidas, ...(await pendencias(client, document_id)), aviso: PUBLICAR });
         }
-        // Lacuna barra antes de criar: não sobra documento vazio na conta.
-        if (markdownParaDocumento(markdown).lacunas.length) return lacunas(markdownParaDocumento(markdown).lacunas);
         const criado = await client.create(tipo!, titulo, nome);
         const id = idDe(criado);
         const conversao = markdownParaDocumento(markdown, await chavesDe(id));

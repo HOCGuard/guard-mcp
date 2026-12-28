@@ -353,7 +353,7 @@ export function registerPurposeTools(server: McpServer, config: Config, tokens?:
         grouping_identifier: z.enum(['email', 'cpf', 'phone', 'none']).optional().describe('Como o titular é identificado.'),
         ...contextFields,
         agente: agenteField,
-        resumo: z.string().min(1).max(500).optional().describe('Por que o agente propõe esta finalidade (ex: onde no código o dado é coletado).'),
+        resumo: z.string().min(1).max(500).optional().describe(`Por que o agente propõe esta finalidade (ex: ${config.remote ? 'em que formulário ou página' : 'onde no código'} o dado é coletado).`),
       }),
       annotations: { title: 'Criar finalidade (rascunho)', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     },
