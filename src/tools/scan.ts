@@ -72,9 +72,10 @@ export function registerScanTools(server: McpServer, client: AuditorClient): voi
         framework: z.enum(FRAMEWORKS).default('lgpd'),
       }),
       annotations: {
+        // Cria uma análise na conta (escopo de escrita): o cliente pede aprovação.
         title: 'Varrer site',
-        readOnlyHint: true,
-        destructiveHint: false,
+        readOnlyHint: false,
+        destructiveHint: true,
         idempotentHint: false,
         openWorldHint: true,
       },

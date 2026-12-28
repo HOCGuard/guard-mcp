@@ -100,7 +100,7 @@ export function registerAdvancedTools(server: McpServer, sdkUrl: string): void {
 }
 
 // Não lê projeto: também entra no modo HTTP (remoto).
-export function registerExplainTool(server: McpServer): void {
+export function registerExplainTool(server: McpServer, remoto = false): void {
   server.registerTool(
     'guard_explain',
     {
@@ -111,7 +111,7 @@ export function registerExplainTool(server: McpServer): void {
     },
     async ({ finding_code }) => {
       if (!finding_code) return text({ codes: Object.keys(EXPLANATIONS) });
-      const e = explain(finding_code);
+      const e = explain(finding_code, remoto);
       if (!e) return text({ error: `Código desconhecido: ${finding_code}`, codes: Object.keys(EXPLANATIONS) });
       return text(e);
     },

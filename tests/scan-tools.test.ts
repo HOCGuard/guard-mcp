@@ -101,14 +101,13 @@ test('toda ferramenta declara as anotações que o cliente usa para decidir apro
   // Quem escreve algo (servidor ou disco) tem que dizer, para o cliente pedir aprovação.
   // guard_login* e guard_logout gravam/apagam estado local em ~/.hocguard.
   // guard_install_footer grava o trecho no projeto.
-  // As de finalidade gravam rascunho na conta; só o cancelamento apaga.
-  // Escrever rascunho de documento substitui o texto do rascunho: conta como apagar.
-  // Propor automação e desistir da proposta gravam na conta, mas não apagam nada.
-  const escrevem = new Set(['guard_create_banner', 'guard_login', 'guard_login_check', 'guard_logout', 'guard_create_purpose', 'guard_update_purpose', 'guard_cancel_purpose_draft', 'guard_write_document_draft', 'guard_propose_automation', 'guard_cancel_automation_proposal', 'guard_install_footer']);
-  const apagam = new Set(['guard_cancel_purpose_draft', 'guard_write_document_draft']);
+  // Quem cria, muda ou apaga algo na conta marca destructiveHint: é o que o diretório
+  // de conectores pede para "modifica ou apaga dados", mesmo quando é só rascunho.
+  const escrevem = new Set(['guard_scan_site', 'guard_create_banner', 'guard_login', 'guard_login_check', 'guard_logout', 'guard_create_purpose', 'guard_update_purpose', 'guard_cancel_purpose_draft', 'guard_write_document_draft', 'guard_propose_automation', 'guard_cancel_automation_proposal', 'guard_install_footer']);
+  const mudamConta = new Set(['guard_scan_site', 'guard_create_purpose', 'guard_update_purpose', 'guard_cancel_purpose_draft', 'guard_write_document_draft', 'guard_propose_automation', 'guard_cancel_automation_proposal']);
   for (const tool of tools) {
     assert.equal(tool.annotations?.readOnlyHint, !escrevem.has(tool.name), `${tool.name} com readOnlyHint errado`);
-    assert.equal(tool.annotations?.destructiveHint, apagam.has(tool.name), `${tool.name} com destructiveHint errado`);
+    assert.equal(tool.annotations?.destructiveHint, mudamConta.has(tool.name), `${tool.name} com destructiveHint errado`);
     assert.equal(typeof tool.annotations?.openWorldHint, 'boolean', `${tool.name} sem openWorldHint`);
   }
   await c.close();

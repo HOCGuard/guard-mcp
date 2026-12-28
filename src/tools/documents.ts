@@ -1,6 +1,6 @@
 import * as z from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
-import type { Config } from '../config.ts';
+import { exigeLogin, type Config } from '../config.ts';
 import type { TokenProvider } from '../auth/session.ts';
 import { DOCUMENT_TYPES, DocumentsClient, DocumentsError, idDe, type LegalDocument } from '../documents-client.ts';
 import { markdownParaDocumento } from '../generate/documento.ts';
@@ -69,12 +69,13 @@ async function pendencias(client: DocumentsClient, id: string): Promise<{ pronto
 
 export function registerDocumentTools(server: McpServer, config: Config, tokens?: TokenProvider): void {
   const client = new DocumentsClient(config, tokens);
+  const ACESSO = exigeLogin(config);
 
   server.registerTool(
     'guard_list_documents',
     {
       description:
-        'Lista os documentos jurídicos da conta do HOC Guard (política de privacidade, termos de uso, política de cookies, documentos livres), com a situação de cada um (rascunho, publicado) e o link da tela. Use antes de escrever, para atualizar o documento certo em vez de criar outro. Exige guard_login.',
+        `Lista os documentos jurídicos da conta do HOC Guard (política de privacidade, termos de uso, política de cookies, documentos livres), com a situação de cada um (rascunho, publicado) e o link da tela. Use antes de escrever, para atualizar o documento certo em vez de criar outro.${ACESSO}`,
       inputSchema: z.object({
         tipo: z.enum([...DOCUMENT_TYPES, 'direitos']).optional().describe('privacy, terms, cookies, subprocessadores, terceiros, custom ou direitos.'),
       }),
@@ -94,7 +95,7 @@ export function registerDocumentTools(server: McpServer, config: Config, tokens?
     'guard_get_document',
     {
       description:
-        'Lê um documento jurídico da conta: título, situação, as seções que já tem, a revisão atual (passe-a em guard_write_document_draft) e as variáveis do documento (dados da empresa que entram no texto como {{chave}}; as vazias a pessoa preenche na tela). Exige guard_login.',
+        `Lê um documento jurídico da conta: título, situação, as seções que já tem, a revisão atual (passe-a em guard_write_document_draft) e as variáveis do documento (dados da empresa que entram no texto como {{chave}}; as vazias a pessoa preenche na tela).${ACESSO}`,
       inputSchema: z.object({ document_id: z.string().min(1).max(64) }),
       annotations: { title: 'Ler documento', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -118,7 +119,7 @@ export function registerDocumentTools(server: McpServer, config: Config, tokens?
     'guard_write_document_draft',
     {
       description:
-        `Escreve o RASCUNHO de um documento jurídico no editor do HOC Guard a partir de Markdown: cria um documento novo (tipo + título) ou substitui o texto do rascunho de um existente (document_id + revision lida em guard_get_document). Nunca publica: a pessoa revisa e publica na tela, e a versão no ar não muda até lá. Devolve o link e o que ainda falta para publicar. ${COMO_ESCREVER} Exige guard_login.`,
+        `Escreve o RASCUNHO de um documento jurídico no editor do HOC Guard a partir de Markdown: cria um documento novo (tipo + título) ou substitui o texto do rascunho de um existente (document_id + revision lida em guard_get_document). Nunca publica: a pessoa revisa e publica na tela, e a versão no ar não muda até lá. Devolve o link e o que ainda falta para publicar. ${COMO_ESCREVER}${ACESSO}`,
       inputSchema: z
         .object({
           document_id: z.string().min(1).max(64).optional().describe('Documento existente. Sem ele, cria um novo do tipo informado.'),
@@ -161,7 +162,7 @@ export function registerDocumentTools(server: McpServer, config: Config, tokens?
     'guard_check_document',
     {
       description:
-        'Confere o que ainda falta para publicar um documento (o mesmo checklist da tela do Guard): seções em aberto, lacunas, dados da empresa vazios, sugestões pendentes, aprovação. Exige guard_login.',
+        `Confere o que ainda falta para publicar um documento (o mesmo checklist da tela do Guard): seções em aberto, lacunas, dados da empresa vazios, sugestões pendentes, aprovação.${ACESSO}`,
       inputSchema: z.object({ document_id: z.string().min(1).max(64) }),
       annotations: { title: 'Conferir documento', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },

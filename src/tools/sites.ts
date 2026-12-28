@@ -2,7 +2,7 @@ import { lstat, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative } from 'node:path';
 import * as z from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
-import type { Config } from '../config.ts';
+import { exigeLogin, type Config } from '../config.ts';
 import type { TokenProvider } from '../auth/session.ts';
 import { normalizeOrigin } from '../banner-client.ts';
 import { collect } from '../generate/collect.ts';
@@ -95,13 +95,14 @@ const campoSite = z.string().trim().min(1).max(500).describe('Id, domínio ou UR
 
 export function registerSiteTools(server: McpServer, config: Config, tokens?: TokenProvider): void {
   const client = new SitesClient(config, tokens);
+  const ACESSO = exigeLogin(config);
   const ro = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 
   server.registerTool(
     'guard_list_site_sdks',
     {
       description:
-        'Lista os sites da conta do HOC Guard e o que está instalado em cada um (banner de cookies, rodapé de confiança, escuta de formulários, selo, Central embutida): instalado, sem_sinal ou nao_instalado, com o próximo passo e o link para instalar. Para um site só, informe site. Banner, rodapé e escuta contam pelo que o Guard viu no site; selo e Central embutida, pelo que está configurado. Não é garantia de que o site cumpre a lei. Exige guard_login.',
+        `Lista os sites da conta do HOC Guard e o que está instalado em cada um (banner de cookies, rodapé de confiança, escuta de formulários, selo, Central embutida): instalado, sem_sinal ou nao_instalado, com o próximo passo e o link para instalar. Para um site só, informe site. Banner, rodapé e escuta contam pelo que o Guard viu no site; selo e Central embutida, pelo que está configurado. Não é garantia de que o site cumpre a lei.${ACESSO}`,
       inputSchema: z.object({ site: campoSite.optional() }),
       annotations: { title: 'Ver o que está instalado nos sites', ...ro },
     },
@@ -132,7 +133,7 @@ export function registerSiteTools(server: McpServer, config: Config, tokens?: To
     'guard_get_footer',
     {
       description:
-        'Mostra o rodapé de confiança de um site da conta do HOC Guard: formato, em que páginas aparece, os links que mostra, os que ficaram de fora e por quê, o último sinal recebido e o link para configurar. Só leitura: mudar o rodapé é na tela do Guard. Exige guard_login.',
+        `Mostra o rodapé de confiança de um site da conta do HOC Guard: formato, em que páginas aparece, os links que mostra, os que ficaram de fora e por quê, o último sinal recebido e o link para configurar. Só leitura: mudar o rodapé é na tela do Guard.${ACESSO}`,
       inputSchema: z.object({ site: campoSite }),
       annotations: { title: 'Ver o rodapé de confiança', ...ro },
     },

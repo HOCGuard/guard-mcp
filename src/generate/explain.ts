@@ -10,6 +10,14 @@ export interface Explanation {
   comoCorrigir: string;
 }
 
+/** A mesma correção para quem está no modo remoto, sem as ferramentas de projeto local. */
+const CORRECAO_SEM_PROJETO: Record<string, string> = {
+  'tracker-sem-consentimento': 'Carregue o banner de cookies antes de qualquer rastreador e só libere cada um depois do aceite.',
+  'form-sem-consentimento': 'Adicione ao formulário uma caixa de consentimento com a finalidade e o link da política, e guarde o registro do aceite.',
+  'transferencia-internacional': 'Liste os terceiros estrangeiros na política de privacidade e firme cláusulas contratuais adequadas com cada fornecedor.',
+  'sem-link-politica': 'Publique a política de privacidade e coloque o link no rodapé de todas as páginas. guard_write_document_draft escreve o rascunho na conta.',
+};
+
 export const EXPLANATIONS: Record<string, Explanation> = {
   'tracker-sem-consentimento': {
     code: 'tracker-sem-consentimento',
@@ -41,6 +49,7 @@ export const EXPLANATIONS: Record<string, Explanation> = {
   },
 };
 
-export function explain(code: string): Explanation | undefined {
-  return EXPLANATIONS[code];
+export function explain(code: string, remoto = false): Explanation | undefined {
+  const e = EXPLANATIONS[code];
+  return e && remoto ? { ...e, comoCorrigir: CORRECAO_SEM_PROJETO[code] ?? e.comoCorrigir } : e;
 }

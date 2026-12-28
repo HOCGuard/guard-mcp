@@ -154,6 +154,34 @@ test('lista só as ferramentas remotas (sem as locais nem as de login) na 2026-0
   await c.close();
 });
 
+test('remoto: nada do que o servidor anuncia cita ferramenta que ele não tem', async () => {
+  const { c } = await cliente(jwt('tok-textos'));
+  const { tools } = await c.listTools();
+  const remotas = new Set(Object.keys(REMOTE_TOOL_SCOPES));
+  const citadas = (t: string) => [...t.matchAll(/guard_[a-z][a-z_]*[a-z]/g)].map((m) => m[0]).filter((n) => !remotas.has(n));
+  for (const t of tools) assert.deepEqual(citadas(JSON.stringify(t)), [], t.name);
+  const instrucoes = c.getInstructions() ?? '';
+  assert.match(instrucoes, /guard_scan_site/);
+  assert.deepEqual(citadas(instrucoes), []);
+  for (const code of ['tracker-sem-consentimento', 'form-sem-consentimento', 'transferencia-internacional', 'sem-link-politica']) {
+    const r = await c.callTool({ name: 'guard_explain', arguments: { finding_code: code } });
+    assert.match(JSON.stringify(r.content), /comoCorrigir/);
+    assert.deepEqual(citadas(JSON.stringify(r.content)), [], code);
+  }
+  await c.close();
+});
+
+test('remoto: toda ferramenta tem título e diz se só lê ou se muda dados', async () => {
+  const { c } = await cliente(jwt('tok-anotacoes'));
+  const { tools } = await c.listTools();
+  for (const t of tools) {
+    assert.ok(t.name.length <= 64, t.name);
+    assert.ok(t.annotations?.title, `${t.name} sem título`);
+    assert.notEqual(t.annotations?.readOnlyHint === true, t.annotations?.destructiveHint === true, `${t.name}: marque uma das duas`);
+  }
+  await c.close();
+});
+
 test('cliente 2025 (legado, sem estado) também lista as remotas', async () => {
   const { c } = await cliente(jwt('tok-legado'), 'legado');
   const { tools } = await c.listTools();

@@ -72,3 +72,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     scanViaCore: env['GUARD_SCAN_VIA_CORE'] === undefined ? true : env['GUARD_SCAN_VIA_CORE'] !== '0' && env['GUARD_SCAN_VIA_CORE'] !== 'false',
   };
 }
+
+/**
+ * Fim da descrição das ferramentas da conta. No modo remoto a conta já vem do
+ * assistente, e guard_login não existe: a descrição não pode mandar chamar.
+ */
+export function exigeLogin(config: Pick<Config, 'remote'>, edicao = false): string {
+  if (config.remote) return edicao ? ' Exige permissão de edição na conta.' : '';
+  return edicao ? ' Exige guard_login com permissão de edição.' : ' Exige guard_login.';
+}

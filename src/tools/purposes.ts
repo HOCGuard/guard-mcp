@@ -1,6 +1,6 @@
 import * as z from 'zod';
 import type { McpServer } from '@modelcontextprotocol/server';
-import type { Config } from '../config.ts';
+import { exigeLogin, type Config } from '../config.ts';
 import type { TokenProvider } from '../auth/session.ts';
 import {
   PurposesClient,
@@ -250,12 +250,14 @@ export function mergeStudio(current: PurposeStudio | undefined, input: UpdateInp
 
 export function registerPurposeTools(server: McpServer, config: Config, tokens?: TokenProvider): void {
   const client = new PurposesClient(config, tokens);
+  const ACESSO = exigeLogin(config);
+  const ACESSO_EDICAO = exigeLogin(config, true);
 
   server.registerTool(
     'guard_list_purposes',
     {
       description:
-        'Lista as finalidades de tratamento de dados da conta do HOC Guard (por que a empresa usa cada dado pessoal), com o estado de cada uma: publicada, com rascunho aguardando a pessoa liberar, ou com proposta feita por agente de IA. Use antes de criar uma finalidade, para não duplicar. Exige guard_login.',
+        `Lista as finalidades de tratamento de dados da conta do HOC Guard (por que a empresa usa cada dado pessoal), com o estado de cada uma: publicada, com rascunho aguardando a pessoa liberar, ou com proposta feita por agente de IA. Use antes de criar uma finalidade, para não duplicar.${ACESSO}`,
       inputSchema: z.object({
         search: z.string().max(200).optional().describe('Trecho do nome ou da descrição.'),
         status: z
@@ -311,7 +313,7 @@ export function registerPurposeTools(server: McpServer, config: Config, tokens?:
     'guard_get_purpose',
     {
       description:
-        'Mostra uma finalidade da conta do Guard em formato legível: título, uso, texto mostrado para a pessoa, base legal, justificativa, retenção, teste de legítimo interesse, a versão publicada e o rascunho (se houver), e as pendências óbvias (retenção vazia, legítimo interesse sem teste etc). Exige guard_login.',
+        `Mostra uma finalidade da conta do Guard em formato legível: título, uso, texto mostrado para a pessoa, base legal, justificativa, retenção, teste de legítimo interesse, a versão publicada e o rascunho (se houver), e as pendências óbvias (retenção vazia, legítimo interesse sem teste etc).${ACESSO}`,
       inputSchema: z.object({ id: z.string().min(1).describe('Id da finalidade (de guard_list_purposes).') }),
       annotations: { title: 'Ver finalidade', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -342,7 +344,7 @@ export function registerPurposeTools(server: McpServer, config: Config, tokens?:
     'guard_create_purpose',
     {
       description:
-        'Cria uma finalidade nova na conta do Guard como RASCUNHO (proposta do agente). Nada vai ao ar: a pessoa revisa e clica em Liberar na tela do Guard. Descreva o uso do dado, o texto que a pessoa vai ler e a base legal. Regras checadas antes de enviar: legítimo interesse não vale com dado sensível (use consentimento) e exige o teste nas 3 fases (lia_interest, lia_necessity, lia_balance) e como se opor (lia_opt_out). Consulte guard_list_purposes antes para não duplicar. Exige guard_login com permissão de edição.',
+        `Cria uma finalidade nova na conta do Guard como RASCUNHO (proposta do agente). Nada vai ao ar: a pessoa revisa e clica em Liberar na tela do Guard. Descreva o uso do dado, o texto que a pessoa vai ler e a base legal. Regras checadas antes de enviar: legítimo interesse não vale com dado sensível (use consentimento) e exige o teste nas 3 fases (lia_interest, lia_necessity, lia_balance) e como se opor (lia_opt_out). Consulte guard_list_purposes antes para não duplicar.${ACESSO_EDICAO}`,
       inputSchema: z.object({
         title: z.string().min(1).max(100).describe('Nome curto da finalidade. Ex: "Envio de newsletter".'),
         description: z.string().min(1).max(1200).describe('Para que o dado é usado, em linguagem simples.'),
@@ -353,7 +355,7 @@ export function registerPurposeTools(server: McpServer, config: Config, tokens?:
         agente: agenteField,
         resumo: z.string().min(1).max(500).optional().describe('Por que o agente propõe esta finalidade (ex: onde no código o dado é coletado).'),
       }),
-      annotations: { title: 'Criar finalidade (rascunho)', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      annotations: { title: 'Criar finalidade (rascunho)', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     },
     async (input) => {
       const problems = validatePurposeRules({ basis: input.legal_basis, sensitive: input.sensitive, lia: liaFrom(input) });
@@ -382,7 +384,7 @@ export function registerPurposeTools(server: McpServer, config: Config, tokens?:
     'guard_update_purpose',
     {
       description:
-        'Edita uma finalidade existente como RASCUNHO. Se ela só tem versão publicada, cria um rascunho a partir dela; a publicada continua no ar até a pessoa Liberar a nova na tela do Guard. Mande só os campos que mudam: o resto (outros contextos, pontos de coleta, teste de legítimo interesse) é preservado. resumo é obrigatório: diga o que mudou e por quê, a pessoa lê isso ao revisar. Contextos: law escolhe qual contexto (br/eu) editar; sem law, edita o primeiro. Se a finalidade já tem um rascunho aberto por uma pessoa (ou por outro agente), o agente não mexe: a pessoa precisa liberar ou descartar antes. Exige guard_login com permissão de edição.',
+        `Edita uma finalidade existente como RASCUNHO. Se ela só tem versão publicada, cria um rascunho a partir dela; a publicada continua no ar até a pessoa Liberar a nova na tela do Guard. Mande só os campos que mudam: o resto (outros contextos, pontos de coleta, teste de legítimo interesse) é preservado. resumo é obrigatório: diga o que mudou e por quê, a pessoa lê isso ao revisar. Contextos: law escolhe qual contexto (br/eu) editar; sem law, edita o primeiro. Se a finalidade já tem um rascunho aberto por uma pessoa (ou por outro agente), o agente não mexe: a pessoa precisa liberar ou descartar antes.${ACESSO_EDICAO}`,
       inputSchema: z.object({
         id: z.string().min(1).describe('Id da finalidade.'),
         resumo: z.string().min(1).max(500).describe('O que mudou e por quê. Obrigatório.'),
@@ -394,7 +396,7 @@ export function registerPurposeTools(server: McpServer, config: Config, tokens?:
         grouping_identifier: z.enum(['email', 'cpf', 'phone', 'none']).optional(),
         ...contextFields,
       }),
-      annotations: { title: 'Editar finalidade (rascunho)', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      annotations: { title: 'Editar finalidade (rascunho)', readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     async (input) => {
       const { id, resumo, agente, ...changes } = input;
@@ -459,7 +461,7 @@ export function registerPurposeTools(server: McpServer, config: Config, tokens?:
     'guard_cancel_purpose_draft',
     {
       description:
-        'Desiste da proposta (rascunho) que este agente fez numa finalidade. Se a finalidade nasceu da proposta e nunca foi publicada, ela some. Só vale para a própria proposta (mesmo agente e mesma pessoa logada); rascunho aberto na tela, de outra pessoa ou de outro agente, e versão publicada não são tocados. Exige guard_login com permissão de edição.',
+        `Desiste da proposta (rascunho) que este agente fez numa finalidade. Se a finalidade nasceu da proposta e nunca foi publicada, ela some. Só vale para a própria proposta (mesmo agente e mesma pessoa logada); rascunho aberto na tela, de outra pessoa ou de outro agente, e versão publicada não são tocados.${ACESSO_EDICAO}`,
       inputSchema: z.object({ id: z.string().min(1).describe('Id da finalidade cujo rascunho será descartado.') }),
       annotations: { title: 'Cancelar proposta de finalidade', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     },

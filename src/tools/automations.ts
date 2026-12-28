@@ -141,7 +141,7 @@ export function registerAutomationTools(server: McpServer, config: Config, token
     {
       description: `Propõe uma automação (nova, ou uma mudança com automacao_id) no formato simples para uma pessoa da empresa revisar no Guard. Use guard_check_automation antes. Nunca cria, publica, ativa nem executa: a proposta fica pendente. ${FLUXO_PROPOR} Exige login.`,
       inputSchema: proporSchema,
-      annotations: { title: 'Propor automação', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      annotations: { title: 'Propor automação', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     },
     async (proposta) => {
       try {
@@ -198,7 +198,7 @@ export function registerAutomationTools(server: McpServer, config: Config, token
     {
       description: `Desiste de uma proposta de automação pendente desta sessão. Não mexe em nenhuma automação. ${NAO_PUBLICA} Exige login.`,
       inputSchema: z.object({ id: z.uuid().describe('Id da proposta, de guard_list_automation_proposals.') }),
-      annotations: { title: 'Desistir de proposta de automação', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      annotations: { title: 'Desistir de proposta de automação', readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     async ({ id }) => {
       try {
