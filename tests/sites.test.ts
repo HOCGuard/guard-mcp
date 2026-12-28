@@ -115,7 +115,7 @@ test('as duas ferramentas aparecem como só leitura, no stdio e no remoto', asyn
     assert.ok(t, nome);
     assert.equal(t!.annotations?.readOnlyHint, true, nome);
     assert.equal(t!.annotations?.destructiveHint, false, nome);
-    assert.deepEqual(REMOTE_TOOL_SCOPES[nome], ['read:gcc.sites:tenant'], nome);
+    assert.deepEqual(REMOTE_TOOL_SCOPES[nome], ['scan', 'read:gcc.sites:tenant'], nome);
   }
   await c.close();
   assert.ok(PURPOSES_LOGIN_SCOPE.split(' ').includes('read:gcc.sites:tenant'));

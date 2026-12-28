@@ -163,6 +163,9 @@ test('remoto: nada do que o servidor anuncia cita ferramenta que ele não tem', 
   const remotas = new Set(Object.keys(REMOTE_TOOL_SCOPES));
   const citadas = (t: string) => [...t.matchAll(/guard_[a-z][a-z_]*[a-z]/g)].map((m) => m[0]).filter((n) => !remotas.has(n));
   for (const t of tools) assert.deepEqual(citadas(JSON.stringify(t)), [], t.name);
+  // O conector não lê código, e a declaração exigida pelo Google vai inteira.
+  assert.ok(tools.every((t) => !/(no|do|seu) código/.test(JSON.stringify(t))));
+  assert.match(tools.find((t) => t.name === 'guard_write_document_draft')!.description ?? '', /treinar IA.*requisitos de Uso Limitado/);
   const instrucoes = c.getInstructions() ?? '';
   assert.match(instrucoes, /guard_scan_site/);
   assert.deepEqual(citadas(instrucoes), []);
@@ -187,6 +190,13 @@ test('remoto: toda ferramenta tem título e diz se só lê ou se muda dados', as
     assert.notEqual(t.annotations?.readOnlyHint === true, t.annotations?.destructiveHint === true, `${t.name}: marque uma das duas`);
   }
   await c.close();
+});
+
+test('remoto: quem lê sites pede também scan, senão o Guard não oferece a permissão', () => {
+  for (const [nome, escopos] of Object.entries(REMOTE_TOOL_SCOPES)) {
+    if (escopos.some((e) => /gcc\.(audit|sites):/.test(e))) assert.ok(escopos.includes('scan'), nome);
+  }
+  assert.ok(REMOTE_SCOPES.includes('scan'));
 });
 
 test('cliente 2025 (legado, sem estado) também lista as remotas', async () => {

@@ -21,11 +21,17 @@ import { registerSiteTools } from './tools/sites.ts';
 
 const [AUDIT_READ, AUDIT_WRITE] = AUDIT_SCOPES;
 
+/**
+ * Escopo principal da permissão "Varrer sites" do Guard. Os de leitura de sites só
+ * valem junto com ele: sem pedir este, a tela de conexão nem mostra a permissão.
+ */
+const SCAN_SCOPE = 'scan';
+
 /** Escopo que cada ferramenta remota usa no core. Vazio: não chama o core. */
 export const REMOTE_TOOL_SCOPES: Readonly<Record<string, readonly string[]>> = {
-  guard_scan_site: [AUDIT_READ, AUDIT_WRITE],
-  guard_get_scan_status: [AUDIT_READ],
-  guard_get_scan_results: [AUDIT_READ],
+  guard_scan_site: [SCAN_SCOPE, AUDIT_READ, AUDIT_WRITE],
+  guard_get_scan_status: [SCAN_SCOPE, AUDIT_READ],
+  guard_get_scan_results: [SCAN_SCOPE, AUDIT_READ],
   guard_list_purposes: [PURPOSES_READ_SCOPE],
   guard_get_purpose: [PURPOSES_READ_SCOPE],
   guard_create_purpose: [PURPOSES_READ_SCOPE, PURPOSES_WRITE_SCOPE],
@@ -45,9 +51,9 @@ export const REMOTE_TOOL_SCOPES: Readonly<Record<string, readonly string[]>> = {
   // Biblioteca de leis: conteúdo público, só pede login (Hguard-3964).
   guard_search_law: [],
   guard_cite_law: [],
-  guard_law_in_company: [LIBRARY_COMPANY_SCOPE],
-  guard_list_site_sdks: [SITES_READ_SCOPE],
-  guard_get_footer: [SITES_READ_SCOPE],
+  guard_law_in_company: [SCAN_SCOPE, LIBRARY_COMPANY_SCOPE],
+  guard_list_site_sdks: [SCAN_SCOPE, SITES_READ_SCOPE],
+  guard_get_footer: [SCAN_SCOPE, SITES_READ_SCOPE],
   guard_explain: [],
 };
 
