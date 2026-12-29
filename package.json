@@ -1,6 +1,6 @@
 {
   "name": "@hocguard/mcp",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "description": "Servidor MCP do HOC Guard: banner de cookies, consentimento e varredura de privacidade conforme a LGPD, de dentro do seu agente de código",
   "license": "Apache-2.0",
   "type": "module",
@@ -19,7 +19,7 @@
     "type": "git",
     "url": "git+https://github.com/HOCGuard/guard-mcp.git"
   },
-  "homepage": "https://guard.hoc.app.br",
+  "homepage": "https://hocguard.com",
   "bugs": {
     "url": "https://github.com/HOCGuard/guard-mcp/issues"
   },
